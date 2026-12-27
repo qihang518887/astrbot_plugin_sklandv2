@@ -33,6 +33,16 @@ def event_line(event):
     return f"{format_timestamp_md(event.gacha_ts)}　{prefix} {'、'.join(details)}".strip()
 
 
+def _first_paid_up(progress):
+    if progress.up_obtained:
+        return "已付费抽到 UP"
+    if progress.up_remaining is None:
+        return "首次付费 UP 进度未知"
+    if progress.up_remaining == 0:
+        return "已达保证门槛，未见付费 UP 记录"
+    return f"首次付费 UP 保证还差 {progress.up_remaining} {progress.unit}"
+
+
 def pages(view):
     # 先按完整历史算出各类统计和跨期进度，再按事件分页，续页保留池名及期次。
     result = [[]]
@@ -60,8 +70,10 @@ def pages(view):
                 lines = []
                 if progress and period is series.periods[0]:
                     lines.append(
-                        f"系列累计 {known(progress.paid_count)} {progress.unit} · 首次 UP 剩余 {known(progress.up_remaining)} · 距{progress.next_reward_name} {known(progress.reward_remaining)}"
+                        f"系列累计付费 {known(progress.paid_count)} {progress.unit} · "
+                        f"距{progress.next_reward_name} {known(progress.reward_remaining)} {progress.unit}"
                     )
+                    lines.append(_first_paid_up(progress))
                     if progress.free_ten_pulls_unlocked is not None:
                         lines.append(
                             f"按累计付费推算已解锁 {progress.free_ten_pulls_unlocked} 次免费十连"

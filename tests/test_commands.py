@@ -2022,6 +2022,60 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         grouped = self.bot.view._group_ef_records(records)
         return model.EfGachaView.from_record(grouped, nickname="N", role_id="1", server_name="test")
 
+    async def test_ef_rerun_free_up_does_not_consume_paid_guarantee(self):
+        model = importlib.import_module(self.views.__package__ + ".schemas.endfield.gacha.view")
+        pages = importlib.import_module(self.views.__package__ + ".ef_pages")
+
+        def project(count, paid_up=False, known=True):
+            rows = []
+            for seq in range(count + 1, 0, -1):
+                free = seq == 30
+                up = free or (paid_up and seq == 32)
+                rows.append(
+                    {
+                        "_pool_type": "Rerun",
+                        "poolId": "rerun_chr_a",
+                        "seqId": seq,
+                        "poolVersion": 1 if seq < 30 else 2,
+                        "gachaTs": 1700000000000,
+                        "isFree": free,
+                        "rarity": 6 if up else 4,
+                        "charId": "up" if up else "other",
+                        "charName": "目标" if up else "其他",
+                    }
+                )
+            grouped = self.bot.view._group_ef_records(rows)
+            if known:
+                grouped.rerun_pools[0].up_six_chars = ["up"]
+            return model.EfGachaView.from_record(
+                grouped, nickname="N", role_id="1", server_name="test"
+            )
+
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            view = project(30)
+            cat = view.categories[0]
+            self.assertEqual((cat.paid_pulls, cat.free_pulls, cat.pity_count), (30, 1, 30))
+            self.assertIsNone(cat.average)
+            _, text = await pages.render_page(view, 1)
+            for output in (text, render.await_args.args[0]):
+                self.assertIn("免费 1 抽 目标 UP", output)
+                self.assertIn("首次付费 UP 保证还差 90 抽", output)
+                self.assertIn("已解锁 1 次免费十连", output)
+            view = project(34, paid_up=True)
+            self.assertEqual(view.categories[0].average, 31)
+            self.assertEqual(view.categories[0].pity_count, 3)
+            _, text = await pages.render_page(view, 1)
+            self.assertIn("目标 UP [31]", text)
+            self.assertIn("已付费抽到 UP", text)
+            self.assertIn(
+                "已达保证门槛，未见付费 UP 记录", (await pages.render_page(project(120), 1))[1]
+            )
+            self.assertIn(
+                "首次付费 UP 进度未知", (await pages.render_page(project(30, known=False), 1))[1]
+            )
+
     def test_seven_categories_and_periods(self):
         records = []
         for n, (kind, pid) in enumerate(
