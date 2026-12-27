@@ -89,8 +89,24 @@ def _stock_summary(stations, formulas=None):
     return f"{total(current)} / {total(limits)}"
 
 
+def _dorm_rest(dorms):
+    occupants = [obj(dorm).get("chars") for dorm in dorms]
+    if not all(isinstance(group, list) for group in occupants):
+        return "— / —"
+    moods = [obj(char).get("ap") for group in occupants for char in group]
+    full_mood = 8_640_000
+    if not all(type(ap) is int and 0 <= ap <= full_mood for ap in moods):
+        return f"— / {len(moods)}"
+    return f"{moods.count(full_mood)} / {len(moods)}"
+
+
 def _ark_facilities(data, building, chars):
     lines = []
+    if obj(building.get("labor")):
+        lines.append("无人机 " + ratio(building, "labor", "value", "maxValue"))
+    dorms = building.get("dormitories")
+    if isinstance(dorms, list) and dorms:
+        lines.append("宿舍满心情 " + _dorm_rest(dorms))
     factories = building.get("manufactures")
     if isinstance(factories, list) and factories:
         formulas = obj(data.get("manufactureFormulaInfoMap"))
@@ -145,13 +161,14 @@ def ark(data, name, server):
     status = data["status"]
     routine = obj(data.get("routine"))
     building = obj(data.get("building"))
+    furniture = label(obj(building.get("furniture")).get("total"))
     stats = [
         ("理智", ratio(status, "ap", total="max")),
         ("日常任务", ratio(routine, "daily")),
         ("周常任务", ratio(routine, "weekly")),
         ("干员", label(status.get("charCnt"))),
         ("时装", label(status.get("skinCnt"))),
-        ("家具", label(status.get("furnitureCnt"))),
+        ("家具", furniture if furniture != "—" else label(status.get("furnitureCnt"))),
     ]
     facilities = []
     for key, title in [
@@ -178,7 +195,7 @@ def ark(data, name, server):
                 "剿灭奖励 " + ratio(obj(data.get("campaign")), "reward"),
             ],
         ),
-        ("基建与招募", facilities),
+        ("基建与招募快照", facilities),
         ("助战干员", support),
     ]
     return Card("明日方舟", name, server, label(status.get("level")), stats, sections)

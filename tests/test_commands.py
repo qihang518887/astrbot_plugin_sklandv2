@@ -1485,7 +1485,14 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             {"state": 0, "finishTs": "1699996400"},
         ]
         data["manufactureFormulaInfoMap"] = {"a": {"weight": 3}, "b": {"weight": 2}}
+        data["status"]["furnitureCnt"] = 87
         data["building"].update(
+            furniture={"total": 0},
+            labor={"value": 0, "maxValue": 200, "remainSecs": 0},
+            dormitories=[
+                {"chars": [{"ap": 8640000}, {"ap": 8639999, "lastApAddTime": 1}]},
+                {"chars": [{"ap": 0}]},
+            ],
             manufactures=[
                 {"capacity": 10, "formulaId": "a", "complete": 0},
                 {"capacity": 9, "formulaId": "b", "complete": 2},
@@ -1499,6 +1506,28 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             training={"trainee": {"charId": "a", "targetSkill": 0}, "remainSecs": 90061},
         )
         return data
+
+    async def test_ark_card_dorm_drones_and_furniture(self):
+        data = self.ark_facility_fixture()
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = (await replies(self.bot.skland_arkcard(event())))[0]
+        self.assertIn("家具：0", text)
+        self.assertIn("无人机 0 / 200", text)
+        self.assertIn("宿舍满心情 1 / 3", text)
+        self.bot.api.get_ark_card.assert_awaited_once()
+        cards = importlib.import_module(self.views.__package__ + ".cards")
+        building = data["building"]
+        building.pop("furniture")
+        building["labor"].pop("value")
+        building["dormitories"][1]["chars"][0].pop("ap")
+        text = cards.ark(data, "", "").text()
+        self.assertIn("家具：87", text)
+        self.assertIn("无人机 — / 200", text)
+        self.assertIn("宿舍满心情 — / 3", text)
+        building["dormitories"][1].pop("chars")
+        self.assertIn("宿舍满心情 — / —", cards.ark(data, "", "").text())
+        building["dormitories"] = [{"chars": []}]
+        self.assertIn("宿舍满心情 0 / 0", cards.ark(data, "", "").text())
 
     async def test_ark_card_stock_and_clues(self):
         data = self.ark_facility_fixture()
