@@ -1,10 +1,10 @@
 """抽卡记录分组和卡池数据查询"""
 from collections import defaultdict
-from pathlib import Path
-from .schemas.arknights.gacha.base import GachaPull, GachaGroup
+
+from .data_source import GachaTableData
+from .schemas.arknights.gacha.base import GachaGroup, GachaPull
 from .schemas.arknights.gacha.pool import GachaPool
 from .schemas.arknights.gacha.statistics import GroupedGachaRecord
-from .data_source import GachaTableData
 
 
 class GachaRecordItem:
@@ -72,30 +72,30 @@ def _get_up_chars(pool_id: str, gacha_data: GachaTableData | None):
     for gacha_detail in gacha_data.gacha_details:
         if gacha_detail.get("gachaPoolId") != pool_id:
             continue
-        detail = gacha_detail.get("gachaPoolDetail", {}).get("detailInfo", {})
-        up_char = detail.get("upCharInfo")
-        avail_char = detail.get("availCharInfo")
-        # 优先从 upCharInfo 获取 UP 角色
-        if up_char and up_char.get("perCharList"):
-            for item in up_char.get("perCharList", []):
-                if item.get("rarityRank") == 4:
-                    up_five_chars = item.get("charIdList", [])
-                elif item.get("rarityRank") == 5:
-                    up_six_chars = item.get("charIdList", [])
-        # 仅当 upCharInfo 没有六星UP时，才从 availCharInfo 取（常驻池等）
-        if not up_six_chars and avail_char and avail_char.get("perAvailList"):
-            for item in avail_char.get("perAvailList", []):
-                if item.get("rarityRank") == 4 and not up_five_chars:
-                    up_five_chars = item.get("charIdList", [])
-                elif item.get("rarityRank") == 5:
-                    up_six_chars = item.get("charIdList", [])
+        # 可获取名单不代表概率提升，只使用明确的 UP 条目。
+        entries = gacha_detail
+        for key in ("gachaPoolDetail", "detailInfo", "upCharInfo", "perCharList"):
+            entries = entries.get(key) if isinstance(entries, dict) else None
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            if not isinstance(item, dict):
+                return [], []
+            ids = item.get("charIdList")
+            if not isinstance(ids, list) or not all(isinstance(i, str) and i.strip() for i in ids):
+                return [], []
+            if item.get("rarityRank") == 4:
+                up_five_chars.extend(ids)
+            elif item.get("rarityRank") == 5:
+                up_six_chars.extend(ids)
     return up_five_chars, up_six_chars
 
 
 def _get_pool_info(pool_id: str, gacha_data: GachaTableData | None):
     if not gacha_data:
-        return 0, 0, 0
+        return 0, 0, None
     for gacha_table in gacha_data.gacha_table:
         if gacha_table.get("gachaPoolId") == pool_id:
-            return gacha_table.get("openTime", 0), gacha_table.get("endTime", 0), gacha_table.get("gachaRuleType", 0)
-    return 0, 0, 0
+            rule = gacha_table.get("gachaRuleType")
+            return gacha_table.get("openTime", 0), gacha_table.get("endTime", 0), rule if type(rule) is int else None
+    return 0, 0, None

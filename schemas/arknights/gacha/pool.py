@@ -1,6 +1,8 @@
 """卡池相关模型"""
 from typing import Any
+
 from pydantic import model_validator
+
 from .base import GachaGroup, GachaTable
 
 
@@ -25,7 +27,9 @@ class GachaPool(GachaTable):
         return sum(len(record.pulls) for record in self.records)
 
     @property
-    def total_six_spook(self) -> int:
+    def total_six_spook(self) -> int | None:
+        if not self.up_six_chars and self.total_six_stars:
+            return None
         return sum(
             1
             for record in self.records

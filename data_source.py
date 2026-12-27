@@ -63,7 +63,7 @@ class GachaTableData:
                                 "gachaPoolName": item.get("gachaPoolName", ""),
                                 "openTime": item.get("openTime", 0),
                                 "endTime": item.get("endTime", 0),
-                                "gachaRuleType": item.get("gachaRuleType", 0),
+                                "gachaRuleType": item.get("gachaRuleType"),
                             })
                         logger.info(f"GitHub 卡池元数据加载成功: {len(self.gacha_table)} 个卡池")
                         gh_success = True

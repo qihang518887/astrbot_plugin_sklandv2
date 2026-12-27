@@ -1021,6 +1021,67 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bot._tasks)
         self.bot.context.send_message.assert_not_awaited()
 
+    async def test_ark_unknown_metadata(self):
+        self.card_fixtures()
+        binding = self.bot.api.get_binding_list.return_value[0]
+        table = self.bot.view.table
+        table.load = AsyncMock()
+        rows = [
+            {
+                "poolId": "pool",
+                "poolName": "测试池",
+                "charId": "c",
+                "charName": "测试",
+                "rarity": 5,
+                "pos": 1,
+                "gachaTs": "1700000000000",
+            }
+        ]
+        info = {"availCharInfo": {"perAvailList": [{"rarityRank": 5, "charIdList": ["c"]}]}}
+        table.gacha_details = [{"gachaPoolId": "pool", "gachaPoolDetail": {"detailInfo": info}}]
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            _, text = await self.bot.view.render(binding, rows, None, "博士")
+            html = capture.await_args.args[0]
+            for rendered in (html, text):
+                self.assertIn("未分类 1 抽", rendered)
+                self.assertIn("六星 UP 未知", rendered)
+            self.assertIn("UP率 —", text)
+            self.assertIn("资料不足", html)
+            self.assertNotIn("限定已垫", html)
+            self.assertNotIn('font-[Akrobat]">歪</span>', html)
+            self.assertNotIn("None", html)
+
+        async def group():
+            with patch.object(
+                self.views, "render_gacha_history", AsyncMock(return_value=b"png")
+            ) as render:
+                await self.bot.view.render(binding, rows, None, "博士")
+                return render.await_args.args[0]
+
+        for rule in (None, 999):
+            table.gacha_table = [{"gachaPoolId": "pool", "gachaRuleType": rule}]
+            result = await group()
+            self.assertEqual(
+                (result.total_pulls, result.total_six, result.norm_total_pulls), (1, 1, 0)
+            )
+            self.assertIsNone(result.up_rate)
+        table.gacha_table[0]["gachaRuleType"] = 0
+        result = await group()
+        self.assertEqual(result.norm_total_pulls, 1)
+        self.assertIsNone(result.norm_six_spook)
+        self.assertIsNone(result.gacha_title.total_score)
+        info["upCharInfo"] = {"perCharList": [{"rarityRank": 5, "charIdList": ["c"]}]}
+        self.assertEqual((await group()).up_rate, 100.0)
+        rows.append(dict(rows[0], charId="other", pos=2))
+        result = await group()
+        self.assertEqual((result.norm_six_spook, result.up_rate), (1, 50.0))
+        rows[0]["rarity"] = 4
+        self.assertEqual((await group()).up_rate, 0.0)
+        rows[1]["rarity"] = 4
+        self.assertIsNone((await group()).up_rate)
+
     async def test_ark_pool_pages(self):
         self.card_fixtures()
         binding = self.bot.api.get_binding_list.return_value[0]

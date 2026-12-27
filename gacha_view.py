@@ -55,10 +55,16 @@ class GachaView:
             lines = [
                 f"{name} · {binding.channel_name} · {heading}",
                 f"累计 {grouped.total_pulls} 抽 · 六星 {grouped.total_six} · 六星率 {grouped.six_star_rate}%",
+                f"UP率 {grouped.up_label} · 未分类 {grouped.unclassified} 抽",
             ]
             for n, pool in enumerate(grouped.pools[start:stop], start + 1):
                 lines.append(
                     f"#{n} {pool.gachaPoolName or pool.gachaPoolId}：{pool.total_pulls} 抽 · 六星 {pool.total_six_stars}"
+                    + (
+                        " · 六星 UP 未知"
+                        if not pool.up_six_chars
+                        else f" · 歪 {pool.total_six_spook}"
+                    )
                 )
             return None, "\n".join(lines)
 

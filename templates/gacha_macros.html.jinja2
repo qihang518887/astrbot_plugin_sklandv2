@@ -7,8 +7,7 @@
         <div class="flex flex-row pb-3 gap-4 items-start">
             <div class="flex-1 min-w-0">
                 <span class="text-white font-[Akrobat] text-lg">{{pool.gachaPoolName}} <span
-                        class="text-white/60 text-xs">{{pool.openTime | format_timestamp_md}}~{{pool.endTime |
-                        format_timestamp_md}}</span></span>
+                        class="text-white/60 text-xs">{% if pool.openTime and pool.endTime %}{{pool.openTime | format_timestamp_md}}~{{pool.endTime | format_timestamp_md}}{% endif %}{% if not pool.up_six_chars %} · 六星 UP 未知{% endif %}</span></span>
                 <div class="flex flex-wrap gap-1 pt-1">
                     {% for char in pool.up_six_chars %}
                     <img src="{{ char | charId_to_avatarUrl }}" class="w-6 h-6 bg-[#646464] rounded-sm" />
@@ -51,7 +50,7 @@
                         <div class="relative inline-block">
                             <img src="{{ pull.char_id | charId_to_avatarUrl }}"
                                 class="w-12 h-12 bg-[#646464] rounded-sm" />
-                            {% if pull.char_id not in pool.up_six_chars %}
+                            {% if pool.up_six_chars and pull.char_id not in pool.up_six_chars %}
                             <div
                                 class="absolute top-0 right-0 w-4 h-4 bg-[#C04855] rounded-sm flex items-center justify-center">
                                 <span class="text-white text-[10px] font-bold font-[Akrobat]">歪</span>

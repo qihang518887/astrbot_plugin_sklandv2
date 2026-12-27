@@ -10,8 +10,8 @@ from .pool import GachaPool
 class GachaTitleInfo(BaseModel):
     title: str
     six_star_rate: float
-    up_rate: float
-    total_score: float
+    up_rate: float | None
+    total_score: float | None
 
 
 class GroupedGachaRecord(BaseModel):
@@ -88,17 +88,27 @@ class GroupedGachaRecord(BaseModel):
     def doub_total_six(self) -> int:
         return self._sum_by("total_six_stars", "doub")
 
-    @property
-    def limit_six_spook(self) -> int:
-        return self._sum_by("total_six_spook", "limit")
+    def _spooks(self, group: str) -> int | None:
+        total = 0
+        for pool in self.pools:
+            if pool.gachaRuleType in self.GACHA_RULE_TYPES[group]:
+                count = pool.total_six_spook
+                if count is None:
+                    return None
+                total += count
+        return total
 
     @property
-    def norm_six_spook(self) -> int:
-        return self._sum_by("total_six_spook", "norm")
+    def limit_six_spook(self) -> int | None:
+        return self._spooks("limit")
 
     @property
-    def doub_six_spook(self) -> int:
-        return self._sum_by("total_six_spook", "doub")
+    def norm_six_spook(self) -> int | None:
+        return self._spooks("norm")
+
+    @property
+    def doub_six_spook(self) -> int | None:
+        return self._spooks("doub")
 
     @property
     def limit_six_avg(self) -> float:
@@ -117,15 +127,20 @@ class GroupedGachaRecord(BaseModel):
 
     @property
     def total_pulls(self) -> int:
-        return self.limit_total_pulls + self.norm_total_pulls + self.doub_total_pulls
+        return sum(p.total_pulls for p in self.pools)
+
+    @property
+    def unclassified(self) -> int:
+        return self.total_pulls - self.limit_total_pulls - self.norm_total_pulls - self.doub_total_pulls
 
     @property
     def total_six(self) -> int:
-        return self.limit_total_six + self.norm_total_six + self.doub_total_six
+        return sum(p.total_six_stars for p in self.pools)
 
     @property
-    def total_spook(self) -> int:
-        return self.limit_six_spook + self.norm_six_spook
+    def total_spook(self) -> int | None:
+        limit, norm = self.limit_six_spook, self.norm_six_spook
+        return None if limit is None or norm is None else limit + norm
 
     @property
     def non_doub_six(self) -> int:
@@ -138,10 +153,16 @@ class GroupedGachaRecord(BaseModel):
         return round(self.total_six / self.total_pulls * 100, 1)
 
     @property
-    def up_rate(self) -> float:
-        if self.non_doub_six == 0:
-            return 100.0
-        return round((self.non_doub_six - self.total_spook) / self.non_doub_six * 100, 1)
+    def up_rate(self) -> float | None:
+        count, spooks = self.non_doub_six, self.total_spook
+        if not count or spooks is None or self.total_six != count + self.doub_total_six:
+            return None
+        return round((count - spooks) / count * 100, 1)
+
+    @property
+    def up_label(self) -> str:
+        rate = self.up_rate
+        return "—" if rate is None else f"{rate:.1f}%"
 
     @staticmethod
     def _calculate_score(value: float, thresholds: Sequence[tuple[float, int]]) -> int:
@@ -164,6 +185,8 @@ class GroupedGachaRecord(BaseModel):
         ]
         six_star_rate = self.six_star_rate
         up_rate = self.up_rate
+        if up_rate is None:
+            return GachaTitleInfo(title="资料不足", six_star_rate=six_star_rate, up_rate=None, total_score=None)
         total_score = round(
             self._calculate_score(six_star_rate, RATE_SCORES) * 0.7 + self._calculate_score(up_rate, UP_SCORES) * 0.3, 2
         )

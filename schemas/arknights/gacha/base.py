@@ -1,6 +1,7 @@
 """抽卡记录基础模型"""
 from typing import Any
-from pydantic import Field, BaseModel, model_validator
+
+from pydantic import BaseModel, Field, model_validator
 
 
 class GachaCate(BaseModel):
@@ -41,7 +42,7 @@ class GachaTable(BaseModel):
     gachaPoolName: str
     openTime: int
     endTime: int
-    gachaRuleType: int
+    gachaRuleType: int | None
 
 
 class GachaPull(BaseModel):
