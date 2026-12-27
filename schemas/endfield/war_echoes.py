@@ -31,9 +31,15 @@ def _rating(stars: int, all_plus_tasks: bool) -> str:
 def _timestamp(value: str) -> float:
     try:
         stamp = float(value)
-        return stamp if isfinite(stamp) else 0
+        if not isfinite(stamp) or stamp <= 0:
+            return 0
+        return stamp / 1000 if stamp > 10**11 else stamp
     except (TypeError, ValueError):
         return 0
+
+
+def period_bounds(item):
+    return _timestamp(item.startTs), _timestamp(item.endTs)
 
 
 def _select_period(items, kind, target, now, offset=0):
@@ -47,7 +53,9 @@ def _select_period(items, kind, target, now, offset=0):
         selected = matches[0]
     else:
         current = time() if now is None else now
-        ordered = sorted(items, key=lambda item: _timestamp(item.startTs))
+        # 无开始时间的记录仍可按 ID 查，但不能混入有时间依据的回溯顺序。
+        dated = [item for item in items if _timestamp(item.startTs)]
+        ordered = sorted(dated or items, key=lambda item: _timestamp(item.startTs))
         started = [i for i, item in enumerate(ordered) if _timestamp(item.startTs) <= current]
         # 间歇期取最近已开始的一项；全部尚未开始时保留首期预览。
         index = next(

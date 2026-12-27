@@ -477,6 +477,45 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(api.await_args.kwargs["user_id"], "202")
             api.assert_awaited_once()
 
+    async def test_efwar_period_labels(self):
+        data = self.war_fixture()
+        season = data.seasons[1]
+        season.startTs, season.endTs = "1700000000000", "1700003600000"
+        week = season.weeks[0]
+        week.startTs, week.endTs = "1700000000", "1700000600"
+        season.weeks.insert(
+            0,
+            week.model_copy(
+                update={
+                    "id": "9",
+                    "startTs": "1700001800000",
+                    "endTs": "1700003600000",
+                }
+            ),
+        )
+        data.seasons[0].endTs = "1699999999"
+        war = importlib.import_module(self.views.__package__ + ".war")
+        with (
+            patch.object(war, "time", return_value=1700000601) as clock,
+            patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)) as render,
+        ):
+            cmd = self.bot.skland_efwar(event(), "", "", "1:endfield:66:2:12")
+            text = (await replies(cmd))[0]
+            clock.assert_called_once()
+            for output in (text, render.await_args.args[0]):
+                self.assertIn("赛季进行中：2023-11-15 06:13 至 2023-11-15 07:13", output)
+                self.assertIn("轮换已结束：2023-11-15 06:13 至 2023-11-15 06:23", output)
+            for stamp, expected in (
+                (1700000000, "进行中"),
+                (1700000600, "进行中"),
+                (1699999999, "未开始"),
+            ):
+                self.assertIn("轮换" + expected, war._period_line("轮换", week, stamp))
+            self.assertEqual(season.select_week(now=1700001800).id, "9")
+            for end in ("", "NaN", "1699999999"):
+                week.endTs = end
+                self.assertEqual(war._period_line("轮换", week, 1700000000), "轮换时间待确认")
+
     async def test_efwar_gap_relative_selection_and_wrong_detail(self):
         data = self.war_fixture()
         active, old = data.seasons
@@ -491,10 +530,16 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertIs(data.select_season(now=800), future)
         self.assertIs(data.select_season(-1, now=700), old)
         self.assertIs(data.select_season(now=999), future)
+        undated = future.model_copy(update={"id": "91", "startTs": "", "endTs": ""})
+        data.seasons.append(undated)
+        self.assertIs(data.select_season(91, now=50), undated)
+        self.assertIs(data.select_season(now=50), old)
+        with self.assertRaisesRegex(ValueError, "最多可回溯 1"):
+            data.select_season(-2, now=700)
         api = self.bot.api.get_war_echoes
         api.side_effect = [data, data.model_copy(update={"seasons": [active]})]
         with (
-            patch.object(sys.modules[type(data).__module__], "time", return_value=700),
+            patch(self.views.__package__ + ".war.time", return_value=700),
             patch.object(self.main.renderer, "render_html", AsyncMock()) as render,
         ):
             result = await replies(self.bot.skland_efwar(event(), "-1", "", "1:endfield:66:2:12"))

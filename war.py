@@ -1,10 +1,12 @@
 """终末地战争回响：查询指定赛季，展示所选轮换各组的最高通关难度。"""
 
+from time import time
+
 from .accounts import BindingError
 from .cards import Card, beijing_time, label
 from .data_source import ef_gacha_pool_data
 from .exception import RequestException
-from .schemas.endfield.war_echoes import WarEchoesView
+from .schemas.endfield.war_echoes import WarEchoesView, period_bounds
 
 
 def number(value, *, relative=False):
@@ -68,7 +70,18 @@ def _difficulty_progress(title, dungeon):
         yield f"{title}附加目标：{label(dungeon.additionalChallengeTarget)}"
 
 
-def report(view: WarEchoesView):
+def _period_line(kind, item, now):
+    start, end = period_bounds(item)
+    begin, finish = beijing_time(start), beijing_time(end)
+    if start > end or "—" in (begin, finish):
+        return f"{kind}时间待确认"
+    state = "未开始" if now < start else "已结束" if now > end else "进行中"
+    return f"{kind}{state}：{begin} 至 {finish}"
+
+
+def report(view: WarEchoesView, *, now=None):
+    if now is None:
+        now = time()
     season, week, honor = view.season, view.week, view.honor
     stats = [
         ("赛季评级", season.rating),
@@ -83,7 +96,9 @@ def report(view: WarEchoesView):
             "赛季与轮换",
             [
                 f"{label(season.id)} · {label(season.name)}",
+                _period_line("赛季", season, now),
                 f"{label(week.id)} · {label(week.name)}",
+                _period_line("轮换", week, now),
             ],
         )
     ]
@@ -142,9 +157,10 @@ async def load(accounts, owner, user, cred, binding, season, week, show_name):
 
     relative = season is not None and season < 0
     data = await fetch(None if relative else season)
+    now = time()
     if relative:
         try:
-            season = data.select_season(season).id
+            season = data.select_season(season, now=now).id
         except ValueError as exc:
             raise BindingError(str(exc)) from exc
         if not season or len(season) > 12 or not season.isdecimal() or not int(season):
@@ -153,6 +169,7 @@ async def load(accounts, owner, user, cred, binding, season, week, show_name):
     try:
         view = WarEchoesView.from_data(
             data,
+            now=now,
             season_id=season,
             week_id=week,
             nickname=label(binding.nickname if show_name else user.get("last_username")),
@@ -161,4 +178,4 @@ async def load(accounts, owner, user, cred, binding, season, week, show_name):
         )
     except ValueError as exc:
         raise BindingError(str(exc)) from exc
-    return report(view)
+    return report(view, now=now)
