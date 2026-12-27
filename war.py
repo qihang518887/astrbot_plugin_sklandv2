@@ -1,7 +1,7 @@
 """终末地战争回响：查询指定赛季，展示所选轮换各组的最高通关难度。"""
 
 from .accounts import BindingError
-from .cards import Card, label
+from .cards import Card, beijing_time, label
 from .data_source import ef_gacha_pool_data
 from .exception import RequestException
 from .schemas.endfield.war_echoes import WarEchoesView
@@ -49,6 +49,25 @@ def _member(char, index, names):
     return " · ".join(parts)
 
 
+def _difficulty_progress(title, dungeon):
+    parts = [title]
+    if "isPass" in dungeon.model_fields_set:
+        first = beijing_time(dungeon.firstPassTs) if dungeon.isPass else "—"
+        if not dungeon.isPass:
+            parts.append("尚未通关")
+        elif first != "—":
+            parts.append("首通 " + first)
+        else:
+            parts.append("已通关")
+    else:
+        parts.append("通关状态未知")
+    if dungeon.recommendLevel > 0:
+        parts.append(f"推荐等级 {dungeon.recommendLevel}")
+    yield " · ".join(parts)
+    if dungeon.additionalChallengeTarget.strip():
+        yield f"{title}附加目标：{label(dungeon.additionalChallengeTarget)}"
+
+
 def report(view: WarEchoesView):
     season, week, honor = view.season, view.week, view.honor
     stats = [
@@ -71,17 +90,21 @@ def report(view: WarEchoesView):
     names = None
     for group in week.dungeonGroups:
         dungeon = group.selected_dungeon
-        lines = [f"{group.star} 星" + (" · 额外目标达成" if group.plusTask else "")]
-        if not dungeon:
-            lines.append("尚未通关")
-        else:
-            difficulty = (
-                "残酷"
-                if dungeon is group.cruelDungeon
-                else "困难"
-                if dungeon is group.hardDungeon
-                else "普通"
-            )
+        lines = [f"{group.star} 星"] if "star" in group.model_fields_set else []
+        if group.plusTask:
+            lines.append("本组额外目标达成")
+        stages = (
+            ("普通", group.normalDungeon),
+            ("困难", group.hardDungeon),
+            ("残酷", group.cruelDungeon),
+        )
+        for title, stage in stages:
+            if stage.model_fields_set:
+                lines.extend(_difficulty_progress(title, stage))
+        if not any(stage.model_fields_set for _, stage in stages):
+            lines.append("暂无通关记录")
+        if dungeon:
+            difficulty = next(title for title, stage in stages if stage is dungeon)
             lines.append(f"最高通关：{difficulty} · {label(dungeon.name or group.name)}")
             if dungeon.bestRecord:
                 best = dungeon.bestRecord

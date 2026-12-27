@@ -311,6 +311,9 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             "cruelDungeon": {
                 "isPass": True,
                 "name": "高难度",
+                "firstPassTs": "1700000000000",
+                "recommendLevel": 80,
+                "additionalChallengeTarget": "限时完成",
                 "bestRecord": {
                     "passTs": "83.5",
                     "chars": [
@@ -334,7 +337,11 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             "allPlusTasks": True,
             "startTs": "100",
             "endTs": "500",
-            "dungeonGroups": [group, {"name": "第二关"}],
+            "dungeonGroups": [
+                group,
+                {"name": "第二关"},
+                {"name": "第三关", "star": 0, "normalDungeon": {"isPass": False}},
+            ],
         }
         data = model.WarEchoes.model_validate(
             {
@@ -364,6 +371,34 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         )
         self.bot.api.get_war_echoes = AsyncMock(return_value=data)
         return data
+
+    async def test_efwar_difficulty_progress(self):
+        data = self.war_fixture()
+        group = data.seasons[1].weeks[0].dungeonGroups[0]
+        group.normalDungeon.firstPassTs = "1700000060"
+        group.hardDungeon.isPass = False
+        group.hardDungeon.firstPassTs = "1700000120"
+        group.hardDungeon.additionalChallengeTarget = "保持满血"
+        other = data.seasons[1].weeks[0].dungeonGroups[2]
+        other.hardDungeon.recommendLevel = 65
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            cmd = self.bot.skland_efwar(event(), "19", "7", "1:endfield:66:2:12")
+            text = (await replies(cmd))[0]
+        for output in (text, render.await_args.args[0]):
+            self.assertIn("普通 · 首通 2023-11-15 06:14", output)
+            self.assertIn("困难 · 尚未通关", output)
+            self.assertNotIn("06:15", output)
+            self.assertIn("困难附加目标：保持满血", output)
+            self.assertIn("残酷 · 首通 2023-11-15 06:13 · 推荐等级 80", output)
+            self.assertIn("残酷附加目标：限时完成", output)
+            self.assertIn("困难 · 通关状态未知 · 推荐等级 65", output)
+            missing = output.split("第二关")[1].split("第三关")[0]
+            self.assertIn("暂无通关记录", missing)
+            self.assertNotIn("尚未通关", missing)
+            self.assertNotIn("0 星", missing)
+            self.assertIn("0 星", output)
 
     async def test_efwar_historical_team_uses_only_loaded_names(self):
         self.war_fixture()
