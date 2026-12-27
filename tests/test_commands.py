@@ -967,6 +967,115 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]
             self.assertEqual(image[:4], b"\x89PNG")
 
+    async def test_card_cache_commands_and_account_changes(self):
+        owner = await self.add_second()
+        self.roster_fixture()
+        bot = self.bot
+        request = bot.api.get_ark_card
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = (await replies(bot.skland_arkcard(event())))[0]
+            self.assertIn("0 / 135", text)
+            self.assertIn("干员02", (await replies(bot.skland_box(event())))[0])
+            self.assertEqual(request.await_count, 1)
+            self.assertEqual(len(bot.card_cache.values), 1)
+            await replies(bot.skland_arkcard(event(), "1:arknights:55:1:55"))
+            self.assertEqual(request.await_count, 2)
+            bot.api.get_account_id.return_value = "202"
+            await bot.accounts.bind(event(), "new_token", await bot.accounts.prepare(event()))
+            self.assertFalse(bot.card_cache.values)
+            await replies(bot.skland_box(event()))
+            self.assertEqual(request.await_count, 3)
+            await bot.accounts.logout(owner, "2", "确认")
+            self.assertFalse(bot.card_cache.values)
+
+    async def test_card_cache_expiry_isolation_and_invalid_results(self):
+        from importlib import import_module
+
+        module = import_module(self.main.__package__ + ".card_cache")
+        data = self.roster_fixture()
+        cache = self.main.ArkCardCache(self.bot.api, ttl=10, capacity=2)
+        self.addAsyncCleanup(cache.close)
+        user = {"slot": "1", "account_id": "101", "bound_at": "a"}
+        role = self.bot.api.get_binding_list.return_value[0]
+        request = self.bot.api.get_ark_card
+
+        async def get(owner="a", binding=role):
+            return await cache.get(owner, user, object(), binding)
+
+        with patch.object(module, "monotonic", return_value=100) as clock:
+            await get()
+            await get("b")
+            clock.return_value = 109
+            await get()
+            self.assertEqual(request.await_count, 2)
+            await get("c")
+            self.assertEqual([key[0] for key in cache.values], ["a", "c"])
+            clock.return_value = 110
+            await get()
+            self.assertEqual(request.await_count, 4)
+            other = copy.copy(role)
+            other.channel_master_id = "other"
+            await get(binding=other)
+            self.assertEqual(request.await_count, 5)
+            cache.invalidate("a", "1")
+            for bad in (None, {}, dict(data, status={"uid": "wrong"}), dict(data, chars=[{}])):
+                request.return_value = bad
+                await get()
+                self.assertFalse(cache.values)
+            request.return_value = data
+            cache.ttl = 0
+            await get()
+            self.assertFalse(cache.values)
+
+    async def test_card_cache_waiter_cancellation_and_invalidation_race(self):
+        data = self.roster_fixture()
+        cache = self.bot.card_cache
+        user = {"slot": "1", "account_id": "101", "bound_at": "a"}
+        role = self.bot.api.get_binding_list.return_value[0]
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def fetch(*args):
+            started.set()
+            await finish.wait()
+            return data
+
+        request = self.bot.api.get_ark_card
+        request.side_effect = fetch
+
+        def launch():
+            return asyncio.create_task(cache.get("p", user, object(), role))
+
+        first = launch()
+        second = launch()
+        await asyncio.wait_for(started.wait(), 2)
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        self.assertEqual(request.await_count, 1)
+        cache.invalidate("p", "1")
+        updated = dict(data, status={"uid": "55", "level": 1})
+        request.side_effect = None
+        request.return_value = updated
+        self.assertIs(await launch(), updated)
+        finish.set()
+        self.assertIs(await second, data)
+        self.assertIs(await launch(), updated)
+        self.assertEqual(request.await_count, 2)
+        cache.invalidate("p", "1")
+        request.side_effect = self.main.RequestException("offline")
+        with self.assertRaises(self.main.RequestException):
+            await launch()
+        self.assertFalse(cache.pending or cache.values)
+        started.clear()
+        finish.clear()
+        request.side_effect = fetch
+        waiter = launch()
+        await asyncio.wait_for(started.wait(), 2)
+        await cache.close()
+        with self.assertRaises(asyncio.CancelledError):
+            await waiter
+        self.assertFalse(cache.tasks or cache.pending or cache.values)
+
     async def test_profile_identity_and_fallback(self):
         await self.add_second()
         self.card_fixtures()

@@ -23,6 +23,18 @@
     "default": 0,
     "hint": "限制当前机器人允许绑定的最大用户数，0 表示不限制"
   },
+  "ark_card_cache_ttl": {
+    "description": "方舟档案内存缓存秒数",
+    "type": "int",
+    "default": 120,
+    "hint": "角色卡与干员查询共享，命中不延长有效期，设为 0 关闭"
+  },
+  "ark_card_cache_max_entries": {
+    "description": "方舟档案内存缓存角色上限",
+    "type": "int",
+    "default": 64,
+    "hint": "超过上限淘汰最近最少使用的角色档案，设为 0 关闭"
+  },
   "show_player_name": {
     "description": "优先展示游戏昵称",
     "type": "bool",

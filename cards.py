@@ -126,11 +126,11 @@ def endfield(data, name, server):
     )
 
 
-async def load_card(api, user, cred, binding, show_name):
+async def load_card(api, user, cred, binding, show_name, *, owner, cache):
     name = label(binding.nickname if show_name else user.get("last_username"))
     server = label(binding.channel_name)
     if binding.app_code == "arknights":
-        data = obj(await api.get_ark_card(cred, binding.uid))
+        data = obj(await cache.get(owner, user, cred, binding))
         key, field, expected, project = "status", "uid", binding.uid, ark
     else:
         role = binding.roles[0]

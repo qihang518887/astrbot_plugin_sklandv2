@@ -115,7 +115,8 @@ def summary(states):
 
 
 class Accounts:
-    def __init__(self, store, api, config):
+    def __init__(self, store, api, config, *, invalidate_cards=None):
+        self.invalidate_cards = invalidate_cards
         self.store = store
         self.api = api
         self.config = config
@@ -255,6 +256,8 @@ class Accounts:
             accounts[slot] = user
             users[owner] = dict(profile, accounts=accounts, current=slot)
             await self.store.put_kv_data(USERS, users)
+            if self.invalidate_cards:
+                self.invalidate_cards(owner, slot)
         return user, cred, bindings
 
     async def choose(self, owner, user, *, game=None, choice=None):
@@ -300,6 +303,8 @@ class Accounts:
             else:
                 del users[owner]
             await self.store.put_kv_data(USERS, users)
+            if self.invalidate_cards:
+                self.invalidate_cards(owner, slot)
             return f"账号 {slot} 已解绑，抽卡历史保留"
 
     async def sign(self, owner, expected=None, *, cred=None, bindings=None, scope=None):

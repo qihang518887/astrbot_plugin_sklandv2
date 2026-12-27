@@ -23,6 +23,7 @@ from .accounts import (
     status_text,
     summary,
 )
+from .card_cache import ArkCardCache
 from .cards import label, load_card
 from .config import configure_resources
 from .data_source import ResourceUpdater
@@ -86,14 +87,18 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.1")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
         configure_resources(config)
         self.api = SklandAPI(max_retries=3)
-        self.accounts = Accounts(self, self.api, config)
+        self.card_cache = ArkCardCache(
+            self.api, max(0, config.get("ark_card_cache_ttl", 120)),
+            max(0, config.get("ark_card_cache_max_entries", 64)),
+        )
+        self.accounts = Accounts(self, self.api, config, invalidate_cards=self.card_cache.invalidate)
         self.history = GachaSync(self.api, StarTools.get_data_dir(PLUGIN_NAME))
         self.view = GachaView(self.api)
         self.resources = ResourceUpdater(self.view.table)
@@ -122,6 +127,7 @@ class SklandPluginV2(Star):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await self.card_cache.close()
         try:
             await renderer.close()
         finally:
@@ -369,7 +375,8 @@ class SklandPluginV2(Star):
             owner = owner_of(event)
             user, cred, role = await resolve_role(self.accounts, owner, game, choice)
             card = await load_card(
-                self.api, user, cred, role, self.config.get("show_player_name", True)
+                self.api, user, cred, role, self.config.get("show_player_name", True),
+                owner=owner, cache=self.card_cache,
             )
             return await self._card_result(event, owner, user, card)
         except ACCOUNT_ERRORS as exc:
@@ -421,7 +428,7 @@ class SklandPluginV2(Star):
             query = roster.Query.parse(filters, page)
             owner = owner_of(event)
             user, cred, role = await resolve_role(self.accounts, owner, "arknights", choice)
-            data = await self.api.get_ark_card(cred, role.uid)
+            data = await self.card_cache.get(owner, user, cred, role)
             catalog = None
             if query.needs_catalog and data:
                 catalog = await self.resources.catalog.load(branches=query.needs_names)
