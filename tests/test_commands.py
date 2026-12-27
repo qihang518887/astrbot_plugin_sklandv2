@@ -1559,6 +1559,24 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             for i in range(size)
         ]
 
+    def test_ordinary_weapon_quota_counts_draws_not_sequence_runs(self):
+        for step in (1, 3):
+            rows = [dict(r, poolId="weapon_a") for r in self.weapon_batch(1, 20, step=step)]
+            rows.append(dict(rows[0], seqId=100, isFree=True))
+            view = self.ef_view(rows)
+            self.assertEqual(view.record.weapon_arsenal_quota_consumed, 3960)
+            self.assertEqual(view.record.arsenal_quota_net, -3960)
+            self.assertEqual(view.record.weapon_total_pulls, 21)
+        self.assertEqual(self.ef_view(rows[-1:]).record.weapon_arsenal_quota_consumed, 0)
+        first = rows[:5]
+        for change in ({"poolId": "weapon_b"}, {"gachaTs": 1700000001000}):
+            partial = first + [dict(r, **change) for r in rows[5:10]]
+            view = self.ef_view(partial + self.weapon_batch(200))
+            self.assertIsNone(view.record.weapon_arsenal_quota_consumed)
+            self.assertIsNone(view.record.arsenal_quota_net)
+        mixed = first + [dict(r, poolVersion=None) for r in rows[5:10]]
+        self.assertEqual(self.ef_view(mixed).record.weapon_arsenal_quota_consumed, 1980)
+
     def test_rerun_claim_cost_and_cross_period_rewards(self):
         for step in (1, 3):
             records = self.weapon_batch(1, 20, step=step)

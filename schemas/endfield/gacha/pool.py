@@ -156,27 +156,17 @@ class EfGachaPoolInfo(BaseModel):
     def ten_pull_count(self) -> int | None:
         """该卡池的十连次数（武器池专用）
 
-        普通武器沿用同秒连续序号；重构武器与系列申领进度共用完整批次。
+        普通池按同秒付费件数计数；重构池另需区分期次。序号空洞不代表申领。
         """
         if self.is_rerun and self.pool_category == "weapon":
             return self.rerun_weapon_claim_count
-        ten_pulls: set[tuple[int, int]] = set()
+        count = 0
         for group in self.records:
-            paid = [p for p in group.pulls if not p.is_free]
-            if not paid:
-                continue
-            sorted_paid = sorted(paid, key=lambda p: p.seq_id)
-            # 连续 seqId 分组
-            current_start = sorted_paid[0].seq_id
-            prev_seq = current_start
-            for p in sorted_paid[1:]:
-                if p.seq_id != prev_seq + 1:
-                    # 新的一组十连
-                    ten_pulls.add((group.gacha_ts, current_start))
-                    current_start = p.seq_id
-                prev_seq = p.seq_id
-            ten_pulls.add((group.gacha_ts, current_start))
-        return len(ten_pulls)
+            claims, remainder = divmod(sum(not p.is_free for p in group.pulls), 10)
+            if remainder:
+                return None
+            count += claims
+        return count
 
     @property
     def rerun_weapon_batches(self) -> list[list[EfGachaPull]]:
