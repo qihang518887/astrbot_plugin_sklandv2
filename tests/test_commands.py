@@ -1316,6 +1316,35 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("参数示例", await ask("当前", action))
         self.bot.api.get_rogue_data.assert_not_awaited()
 
+    async def test_rogue_lineup_snapshots(self):
+        history = self.rogue_fixture()["history"]
+        history["records"][0].update(
+            initChars=[{"name": "甲", "evolvePhase": 0, "level": 1, "type": "THIRD"}],
+            lastChars=[{"name": "甲", "evolvePhase": 2, "level": 90, "upgradePhase": 1}],
+            troopChars=[
+                None,
+                {"id": "char_x", "name": " ", "level": 50},
+                {"name": "乙", "evolvePhase": False, "level": True, "upgradePhase": "0"},
+            ],
+            tagList=[{"name": "标签", "level": 10}],
+        )
+        history["chars"] = [{"name": "丙", "evolvePhase": 1, "level": 40}]
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            for topic in ("傀影", "水月", "萨米", "萨卡兹", "界园", "黑流树海"):
+                text = (await replies(self.bot.skland_rogue(event(), topic, "1")))[0]
+                for result in (text, render.await_args.args[0]):
+                    self.assertIn("甲（精0 Lv.1）", result)
+                    self.assertIn("甲（精2 Lv.90 已进阶）", result)
+                    self.assertIn("char_x（Lv.50）、乙", result)
+                    self.assertNotIn("乙（", result)
+                    self.assertNotIn("标签（", result)
+                    self.assertNotIn("助战", result)
+            career = (await replies(self.bot.skland_rogue(event(), "当前", "生涯")))[0]
+            self.assertIn("丙（精1 Lv.40）", career)
+            self.assertNotIn("已进阶", career)
+
     async def test_rogue_recap_and_stage(self):
         record = self.rogue_fixture()["history"]["favourRecords"][0]
         record.update(
@@ -1447,8 +1476,14 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         history.update(mode="挑战", modeGrade=12, score=0, chars=[{"name": "甲"}])
         history["records"][1] = None
         history["favourRecords"][0].update(
-            startTs="1699996400", cntRecruitUpgrade=4, totemList=[{"id": "t1", "count": 2}],
+            startTs="1699996400",
+            cntRecruitUpgrade=4,
+            totemList=[{"id": "t1", "count": 2}],
             endingText='[{"content":"历程回顾测试"}]',
+            lastChars=[
+                {"name": f"干员{i}", "evolvePhase": 2, "level": 90, "upgradePhase": 1}
+                for i in range(12)
+            ],
         )
         for action in ("最近", "收藏1", "生涯"):
             image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]

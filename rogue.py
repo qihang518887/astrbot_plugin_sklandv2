@@ -77,8 +77,25 @@ def _heading(record):
     return f"{result} · {_difficulty(record)} · {label(record.get('score'))} 分"
 
 
+def _operator(char):
+    name = label(char.get("name"))
+    if name == "—":
+        name = label(char.get("id"))
+    phase = char.get("evolvePhase")
+    level = char.get("level")
+    upgrade = char.get("upgradePhase")
+    details = []
+    if type(phase) is int and 0 <= phase <= 2:
+        details.append(f"精{phase}")
+    if type(level) is int and level > 0:
+        details.append(f"Lv.{level}")
+    if type(upgrade) is int and upgrade > 0:
+        details.append("已进阶")
+    return f"{name}（{' '.join(details)}）" if details else name
+
+
 def _lineup(record, key):
-    return "、".join(label(c.get("name")) for c in rows(record.get(key)))
+    return "、".join(_operator(c) for c in rows(record.get(key)))
 
 
 def _detail(record, items, topic_id):
@@ -129,7 +146,7 @@ def _detail(record, items, topic_id):
         totems.append(f"{name} ×{label(entry.get('count'))}")
     if totems:
         sections.append((TOPIC_ITEMS.get(topic_id, "主题道具"), ["、".join(totems)]))
-    tags = _lineup(record, "tagList")
+    tags = "、".join(label(tag.get("name")) for tag in rows(record.get("tagList")))
     if tags:
         sections.append(("行动标签", [tags]))
     return stats, sections
