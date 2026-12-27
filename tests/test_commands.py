@@ -97,6 +97,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.api.get_credential = AsyncMock(return_value=object())
         self.bot.api.get_account_id = AsyncMock(return_value="101")
         self.bot.api.get_binding_list = AsyncMock(return_value=[])
+        self.bot.api.get_ark_avatar = AsyncMock(return_value="")
         self.bot.api.do_full_sign_in = AsyncMock(return_value=([], ""))
 
     async def test_resources_permission_before_update(self):
@@ -1408,6 +1409,41 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bot._tasks)
         self.bot.context.send_message.assert_not_awaited()
 
+    async def test_gacha_uses_cached_avatar_or_light_lookup(self):
+        owner = await self.add_second()
+        bot = self.bot
+        data = self.roster_fixture()
+        binding = bot.api.get_binding_list.return_value[0]
+        user = await bot.accounts.require(owner)
+        url = "https://web.hycdn.cn/arknights/test.png"
+        data["status"]["avatar"] = {"url": url}
+        bot.view.table.load = AsyncMock()
+        row = {"poolId": "test", "charId": "c", "rarity": 5, "pos": 1, "gachaTs": "1700000000000"}
+        bot.history.fetch = AsyncMock(return_value=[(binding, [row])])
+        with patch.object(
+            self.views, "render_gacha_history", AsyncMock(return_value=b"png")
+        ) as render:
+            bot.api.get_ark_avatar.return_value = url
+            await replies(bot.skland_arkgacha(event()))
+            bot.api.get_ark_card.assert_not_awaited()
+            bot.api.get_ark_avatar.assert_awaited_once_with(
+                bot.api.get_credential.return_value, "55"
+            )
+            self.assertEqual(render.await_args.args[2], {"avatar": {"url": url}, "level": None})
+            await bot.card_cache.get(owner, user, object(), binding)
+            self.assertIsNone(bot.card_cache.peek("another", user, binding))
+            await replies(bot.skland_arkgacha(event()))
+            self.assertEqual(render.await_args.args[2]["level"], 120)
+            self.assertEqual(bot.api.get_ark_avatar.await_count, 1)
+            bot.card_cache.invalidate(owner, user["slot"])
+            bot.api.get_ark_avatar.return_value = "https://web.hycdn.cn@invalid.example/path"
+            await replies(bot.skland_arkgacha(event()))
+            self.assertIsNone(render.await_args.args[2])
+            bot.api.get_ark_avatar.side_effect = TimeoutError()
+            self.assertEqual((await replies(bot.skland_arkgacha(event())))[-1], b"png")
+            self.assertIsNone(render.await_args.args[2])
+            self.assertEqual(bot.api.get_ark_card.await_count, 1)
+
     async def test_ark_unknown_metadata(self):
         self.card_fixtures()
         binding = self.bot.api.get_binding_list.return_value[0]
@@ -1490,7 +1526,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             for i in range(6)
         ]
         self.bot.history.fetch = AsyncMock(return_value=[(binding, records)])
-        self.bot.api.get_ark_card.side_effect = self.main.RequestException("offline")
+        self.bot.api.get_ark_avatar.side_effect = self.main.RequestException("offline")
 
         async def ask(*args):
             return (await replies(self.bot.skland_arkgacha(event(), *args)))[-1]
@@ -1516,7 +1552,8 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("累计 6 抽 · 六星 6", second)
             self.assertIn("共 2 页", await ask("3"))
             self.assertEqual(capture.await_count, 2)
-            self.assertEqual(self.bot.api.get_ark_card.await_count, 2)
+            self.bot.api.get_ark_card.assert_not_awaited()
+            self.assertEqual(self.bot.api.get_ark_avatar.await_count, 2)
         with patch.object(
             self.views, "render_gacha_history", AsyncMock(return_value=b"png")
         ) as render:

@@ -87,7 +87,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.1")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.2")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -576,8 +576,9 @@ class SklandPluginV2(Star):
                 fallback = ""
                 if records:
                     try:
+                        ark_card = self.card_cache.peek(owner, user, binding) if game == "arknights" else None
                         image, fallback = await self.view.render(
-                            binding, records, cred, name, page, cached=cached
+                            binding, records, cred, name, page, cached=cached, ark_card=ark_card
                         )
                     except (ValueError, KeyError, OSError, RequestException) as exc:
                         logger.warning(f"抽卡图片生成失败：{type(exc).__name__}")

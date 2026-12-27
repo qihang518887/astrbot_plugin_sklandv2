@@ -1,10 +1,26 @@
+import asyncio
+from urllib.parse import urlsplit
+
 from astrbot.api import logger
 
+from .cards import obj
 from .data_source import GachaTableData, ef_gacha_pool_data
-from .exception import RequestException
+from .exception import LoginException, RequestException, UnauthorizedException
 from .render import render_gacha_history
 
 ARK_PAGE_SIZE = 5
+
+
+def _avatar_url(value):
+    if not isinstance(value, str):
+        return ""
+    try:
+        url = urlsplit(value.strip())
+        if url.scheme == "https" and url.netloc.lower() in {"web.hycdn.cn", "bbs.hycdn.cn"}:
+            return value.strip()
+    except ValueError:
+        return ""
+    return ""
 
 
 class GachaView:
@@ -12,7 +28,27 @@ class GachaView:
         self.api = api
         self.table = GachaTableData()
 
-    async def render(self, binding, records, cred, name, page=1, *, cached=False):
+    async def _ark_status(self, binding, cred, card):
+        status = obj(obj(card).get("status"))
+        if str(status.get("uid")) != str(binding.uid):
+            status = {}
+        url = _avatar_url(obj(status.get("avatar")).get("url"))
+        if not url and cred is not None:
+            try:
+                url = _avatar_url(
+                    await asyncio.wait_for(self.api.get_ark_avatar(cred, binding.uid), 5)
+                )
+            except (RequestException, LoginException, UnauthorizedException, TimeoutError):
+                return None
+        if not url:
+            return None
+        level = status.get("level")
+        return {
+            "avatar": {"url": url},
+            "level": level if type(level) is int and level > 0 else None,
+        }
+
+    async def render(self, binding, records, cred, name, page=1, *, cached=False, ark_card=None):
         if binding.app_code == "arknights":
             from .gacha_utils import GachaRecordItem, group_gacha_records
 
@@ -37,10 +73,7 @@ class GachaView:
             start = (page - 1) * ARK_PAGE_SIZE
             stop = min(start + ARK_PAGE_SIZE, len(grouped.pools))
             heading = f"第 {page}/{pages} 页 · 卡池 {start + 1}–{stop} / {len(grouped.pools)}"
-            try:
-                card = await self.api.get_ark_card(cred, binding.uid)
-            except RequestException:
-                card = None
+            status = await self._ark_status(binding, cred, ark_card)
             character = {
                 "nickname": name,
                 "uid": binding.uid,
@@ -48,7 +81,7 @@ class GachaView:
                 "heading": heading,
             }
             image = await render_gacha_history(
-                grouped, character, (card or {}).get("status"), start_index=start, end_index=stop
+                grouped, character, status, start_index=start, end_index=stop
             )
             if image:
                 return image, ""

@@ -191,6 +191,29 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RequestException):
             await self.api.get_rogue_data(cred, "55", "", user_id="101")
 
+    async def test_light_avatar_signed_request(self):
+        self.api.get_device_id = AsyncMock(return_value="device")
+        self.api._request = AsyncMock(
+            side_effect=[
+                {"code": 0, "data": {"gameAvatar": {"url": " https://web.hycdn.cn/test "}}},
+                {"code": 0, "data": {"gameAvatar": None}},
+                {"code": 0, "data": {"uid": "other"}},
+                {"code": 1, "data": {}},
+            ]
+        )
+        cred = Credential("token", "credential")
+        self.assertEqual(await self.api.get_ark_avatar(cred, "55"), "https://web.hycdn.cn/test")
+        args, kwargs = self.api._request.await_args
+        self.assertEqual(
+            args, ("GET", "https://zonai.skland.com/api/v1/game/assist/user-info?uid=55")
+        )
+        self.assertIn("sign", kwargs["headers"])
+        self.assertNotIn("x-transformed", kwargs["headers"])
+        self.assertEqual(await self.api.get_ark_avatar(cred, "55"), "")
+        for _ in range(2):
+            with self.assertRaises(RequestException):
+                await self.api.get_ark_avatar(cred, "55")
+
     async def test_signed_account_lookup_requires_valid_identity(self):
         self.api.get_device_id = AsyncMock(return_value="device")
         self.api._request = AsyncMock(

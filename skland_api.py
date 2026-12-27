@@ -36,6 +36,7 @@ class _PrivateRequestFilter(logging.Filter):
             "ak-webview.hypergryph.com/sub-server/communication-channel/",
             "as.hypergryph.com/general/v1/scan_status",
             "zonai.skland.com/api/v1/game/arknights/rogue",
+            "zonai.skland.com/api/v1/game/assist/user-info",
             "ak-user-center=",
         ))
 
@@ -631,6 +632,20 @@ class SklandAPI:
                 results.extend(endfield_results)
 
         return results, nickname
+
+    async def get_ark_avatar(self, cred: Credential, uid: str) -> str:
+        query = urlencode({"uid": uid})
+        url = f"https://zonai.skland.com/api/v1/game/assist/user-info?{query}"
+        headers = self._get_signed_headers(url, "GET", None, cred, await self.get_device_id())
+        response = await self._request("GET", url, headers=headers)
+        data = response.get("data")
+        if response.get("code") != 0 or not isinstance(data, dict):
+            raise RequestException("方舟头像请求失败")
+        if "uid" in data and str(data["uid"]) != str(uid):
+            raise RequestException("方舟头像身份不匹配")
+        avatar = data.get("gameAvatar")
+        value = avatar.get("url") if isinstance(avatar, dict) else None
+        return value.strip() if isinstance(value, str) else ""
 
     async def get_ark_card(self, cred: Credential, uid: str) -> dict | None:
         """获取明日方舟角色卡片信息"""

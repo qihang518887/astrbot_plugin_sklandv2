@@ -37,17 +37,16 @@ class ArkCardCache:
         self.tasks = set()
         self.closed = False
 
-    async def get(self, owner, user, cred, role):
-        if self.closed:
-            raise RequestException("档案服务已关闭")
+    def _key(self, owner, user, role):
         if (
-            not self.ttl
+            self.closed
+            or not self.ttl
             or not self.capacity
             or not user.get("account_id")
             or not user.get("bound_at")
         ):
-            return await self.api.get_ark_card(cred, role.uid)
-        key = (
+            return None
+        return (
             owner,
             user["slot"],
             user["account_id"],
@@ -55,6 +54,12 @@ class ArkCardCache:
             role.channel_master_id,
             role.uid,
         )
+
+    def peek(self, owner, user, role):
+        """只读已完成的档案，不触发或等待完整档案请求。"""
+        return self._lookup(self._key(owner, user, role))
+
+    def _lookup(self, key):
         now = monotonic()
         for old, (expiry, _) in list(self.values.items()):
             if expiry <= now:
@@ -62,6 +67,17 @@ class ArkCardCache:
         if key in self.values:
             self.values.move_to_end(key)
             return self.values[key][1]
+        return None
+
+    async def get(self, owner, user, cred, role):
+        if self.closed:
+            raise RequestException("档案服务已关闭")
+        key = self._key(owner, user, role)
+        if key is None:
+            return await self.api.get_ark_card(cred, role.uid)
+        cached = self._lookup(key)
+        if cached is not None:
+            return cached
         task = self.pending.get(key)
         if task is None:
             task = asyncio.create_task(self._fetch(key, cred, role.uid))
