@@ -1421,6 +1421,23 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("失败", text)
             self.assertNotIn("private", text)
 
+    def equip_endfield_operator(self, char):
+        char["charData"]["skills"] = [
+            {"id": "a", "name": "战技"},
+            {"id": "b", "name": "终结技"},
+            {"id": "c", "name": "未知等级"},
+        ]
+        char.update(
+            potentialLevel=0,
+            evolvePhase=3,
+            userSkills={"b": {"level": 9}, "a": {"level": 0}, "extra": {"level": 100}},
+            bodyEquip={"equipData": {"name": "护甲甲"}},
+            armEquip={"equipId": "arm_1"},
+            firstAccessory=None,
+            secondAccessory={"equipData": {"name": "配件乙"}},
+        )
+        char["weapon"].update(level=80, refineLevel=0, breakthroughLevel=3)
+
     async def test_endfield_showcase_and_all_pages(self):
         self.card_fixtures()
         role = "1:endfield:66:2:12"
@@ -1435,6 +1452,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             for i in range(1, 11)
         ]
         data["config"] = {"charIds": ["10", "unknown", "1", "10"]}
+        self.equip_endfield_operator(data["chars"][9])
 
         async def ask(*args):
             return (await replies(self.bot.skland_endcard(event(), *args)))[0]
@@ -1450,16 +1468,26 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                 self.assertLess(result.index("成员10"), result.index("成员01"))
                 self.assertEqual(result.count("成员10"), 1)
                 self.assertNotIn("成员02", result)
+                self.assertIn("精英 3 · 潜能 0", result)
+                self.assertIn("武器10 · 等级 80 · 精炼 0 · 突破 3", result)
+                self.assertIn("护甲 护甲甲 · 护手 arm_1 · 配件2 配件乙", result)
+                self.assertNotIn("配件1", result)
+                self.assertIn("战技 Lv.0 · 终结技 Lv.9", result)
+                self.assertNotIn("未知等级", result)
+                self.assertNotIn("Lv.100", result)
+            self.assertIn('class="loadout"', capture.await_args.args[0])
             data["config"]["charIds"] = []
             self.assertNotIn("成员01", await ask(role))
             first = await ask(role, "全部")
             self.assertIn("成员08", first)
             self.assertNotIn("成员09", first)
+            self.assertNotIn("配件乙", first)
             second = await ask("页2", role)
             for result in (second, capture.await_args.args[0]):
                 self.assertIn("第 2/2 页", result)
                 self.assertIn("成员09", result)
                 self.assertIn("武器10", result)
+                self.assertIn("配件乙", result)
                 self.assertNotIn("成员08", result)
             self.assertIn("共 2 页", await ask("页3", role))
             data["config"]["charIds"] = [str(i) for i in range(10, 0, -1)]
@@ -1700,6 +1728,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
     async def test_profile_png(self):
         self.ark_facility_fixture()
         self.endfield_domain_fixture()
+        self.equip_endfield_operator(self.bot.api.get_endfield_card.return_value["chars"][0])
         self.bot.api.get_ark_card.return_value["status"]["ap"]["completeRecoveryTime"] = 4102444800
         self.bot.api.get_endfield_card.return_value["dungeon"] = {
             "curStamina": "240", "maxStamina": "240",

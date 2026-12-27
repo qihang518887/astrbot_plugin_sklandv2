@@ -244,6 +244,53 @@ def endfield_options(choice, view):
     raise BindingError("参数示例：/sklandendcard 全部 或 /sklandendcard 页2 [角色码]")
 
 
+def _operator_lines(char):
+    info = obj(char.get("charData"))
+    weapon = obj(char.get("weapon"))
+    weapon_data = obj(weapon.get("weaponData"))
+    heading = [f"{label(info.get('name'))}　Lv.{label(char.get('level'))}"]
+    for key, title in (("evolvePhase", "精英"), ("potentialLevel", "潜能")):
+        if char.get(key) is not None:
+            heading.append(f"{title} {label(char[key])}")
+    lines = [" · ".join(heading)]
+    if weapon:
+        parts = ["武器 " + label(weapon_data.get("name") or weapon_data.get("id"))]
+        for key, title in (
+            ("level", "等级"),
+            ("refineLevel", "精炼"),
+            ("breakthroughLevel", "突破"),
+        ):
+            if weapon.get(key) is not None:
+                parts.append(f"{title} {label(weapon[key])}")
+        lines.append(" · ".join(parts))
+
+    gear = []
+    for key, title in (
+        ("bodyEquip", "护甲"),
+        ("armEquip", "护手"),
+        ("firstAccessory", "配件1"),
+        ("secondAccessory", "配件2"),
+    ):
+        slot = obj(char.get(key))
+        item = obj(slot.get("equipData"))
+        name = label(item.get("name") or item.get("id") or slot.get("equipId"))
+        if name != "—":
+            gear.append(f"{title} {name}")
+    if gear:
+        lines.append(" · ".join(gear))
+
+    levels = obj(char.get("userSkills"))
+    skills = []
+    for skill in rows(info.get("skills")):
+        sid = skill.get("id")
+        level = obj(levels.get(sid)).get("level") if isinstance(sid, str) and sid else None
+        if level is not None and skill.get("name"):
+            skills.append(f"{label(skill['name'])} Lv.{label(level)}")
+    if skills:
+        lines.append("技能 " + " · ".join(skills))
+    return "\n".join(lines)
+
+
 def endfield_team(data, show_all, page):
     chars = rows(data.get("chars"))
     config = obj(data.get("config"))
@@ -263,12 +310,7 @@ def endfield_team(data, show_all, page):
     if page > pages:
         raise BindingError(f"{title}共 {pages} 页，请指定有效页码")
     start = (page - 1) * 8
-    team = []
-    for char in chars[start : start + 8]:
-        weapon = obj(obj(char.get("weapon")).get("weaponData"))
-        team.append(
-            f"{label(obj(char.get('charData')).get('name'))}　Lv.{label(char.get('level'))} · {label(weapon.get('name'))}"
-        )
+    team = [_operator_lines(char) for char in chars[start : start + 8]]
     if not team:
         team.append(
             "暂无匹配的展示干员，可用 /sklandendcard 全部"

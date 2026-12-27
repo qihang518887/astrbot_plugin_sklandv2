@@ -5,9 +5,10 @@ header,footer,section{display:flex;justify-content:space-between;gap:16px}header
 small,footer{font:14px monospace;letter-spacing:2px;color:#a2b2c5}h1{font-size:36px;margin:25px 0 2px}p{margin:0;color:#becbda}
 main{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:26px 0}article{background:#222e3c;padding:16px;color:#b8c5d3;font-size:17px;min-width:0}
 b{display:block;font:600 26px/1.5 monospace;color:white}article:first-child b{color:var(--accent)}section{padding:17px 0;border-top:1px solid #374351}strong{color:var(--accent);flex:0 0 160px;font-size:18px}section div{text-align:right}footer{margin-top:22px}
+.loadout{white-space:pre-line;font-size:17px;color:#becbda}.loadout::first-line{font-size:20px;color:var(--accent);font-weight:600}.loadout+.loadout{border-top:1px solid #374351;margin-top:12px;padding-top:12px}
 </style><body>
 <header>{{ card.title }}<small>SKLAND / {{ 'ENDFIELD' if card.endfield else 'ARKNIGHTS' }}</small></header>
 <h1>{{ card.name }}</h1><p>{% if card.level %}Lv.{{ card.level }}　/　{% endif %}{{ card.server }}</p>
 <main>{% for key, value in card.stats %}<article>{{ key }}<b>{{ value }}</b></article>{% endfor %}</main>
-{% for title, items in card.sections if items %}<section><strong>{{ title }}</strong><div>{% for item in items %}<div>{{ item }}</div>{% endfor %}</div></section>{% endfor %}
+{% for title, items in card.sections if items %}<section><strong>{{ title }}</strong><div>{% for item in items %}<div{% if '\n' in item %} class="loadout"{% endif %}>{{ item }}</div>{% endfor %}</div></section>{% endfor %}
 <footer>ASTRBOT　/　森空岛助手<span>PLAYER PROFILE</span></footer></body></html>
