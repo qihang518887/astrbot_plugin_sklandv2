@@ -1236,14 +1236,55 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("招募干员次数：—", text)
             self.assertNotIn("通宝", text)
 
+    async def test_rogue_career_independent_of_recent_records(self):
+        data = self.rogue_fixture()
+        data["topics"] = [{"id": "rogue_5", "isSelected": True}]
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+
+            async def ask(topic):
+                return (await replies(self.bot.skland_rogue(event(), topic, "生涯")))[0]
+
+            self.assertIn("暂无生涯数据", await ask("当前"))
+            data["history"] = {
+                "mode": "挑战",
+                "modeGrade": 0,
+                "bpLevel": 32,
+                "score": 0,
+                "chars": [{"name": "甲"}, {"name": "乙"}],
+                "records": [],
+            }
+            data["career"] = {
+                "clearInfo": {
+                    "difficulty": "普通",
+                    "grade": 2,
+                    "endings": ["结局甲", None, "ending_2"],
+                }
+            }
+            text = await ask("当前")
+            for value in (
+                "界园 · 生涯",
+                "最高达成难度：挑战 · 0",
+                "等级：32",
+                "得分：0",
+                "常用干员：甲、乙",
+                "通关难度：普通 · 2",
+                "通关结局：结局甲、ending_2",
+            ):
+                self.assertIn(value, text)
+            self.assertNotIn("战绩条数", text)
+            self.assertIn("所选主题", await ask("萨米"))
+            data.pop("history")
+            self.assertIn("通关结局", await ask("界园"))
+
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_rogue_png(self):
         history = self.rogue_fixture()["history"]
+        history.update(mode="挑战", modeGrade=12, score=0, chars=[{"name": "甲"}])
         history["records"][1] = None
         history["favourRecords"][0].update(
             startTs="1699996400", cntRecruitUpgrade=4, totemList=[{"id": "t1", "count": 2}]
         )
-        for action in ("最近", "收藏1"):
+        for action in ("最近", "收藏1", "生涯"):
             image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]
             self.assertEqual(image[:4], b"\x89PNG")
 

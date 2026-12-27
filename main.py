@@ -60,7 +60,7 @@ HELP = """🎮 森空岛 V2
 /sklandcard [编号] · 查看角色，私聊显示角色码
 /sklandarkcard [角色码] · 方舟博士档案
 /sklandendcard [全部/页2/展示页2] [角色码] · 终末地管理员档案
-/sklandrogue [主题] [最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
+/sklandrogue [主题] [生涯/最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
 /sklandbox [筛选条件] [页码] [角色码] · 方舟干员，如 六星,标签:输出+生存 或 未持有,实装
 可组合：近战位、分支:领主、女、种族:萨卡兹、势力:罗德岛、名:阿米娅（逗号分隔）
 /sklandgarrison [最近/页2/编号/收藏/收藏1] [角色码] · 卫戍协议
@@ -89,7 +89,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.25.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.26.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)

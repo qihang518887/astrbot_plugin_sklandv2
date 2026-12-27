@@ -28,17 +28,20 @@ class Query:
     favorites: bool
     detail: bool
     number: int
+    career: bool = False
 
     @classmethod
     def parse(cls, topic, action):
         if topic not in ("", "当前") and topic not in TOPICS:
             raise BindingError("可选主题：当前、" + "、".join(TOPICS))
+        if action == "生涯":
+            return cls(TOPICS.get(topic, ""), False, False, 1, career=True)
         favorites = action.startswith("收藏")
         value = action.removeprefix("收藏" if favorites else "最近")
         detail = bool(value) and not value.startswith("页")
         number = value.removeprefix("页") if value else "1"
         if not number.isdecimal() or len(number) > 5 or int(number) < 1:
-            raise BindingError("战绩参数示例：最近、页2、3、收藏、收藏页2、收藏3")
+            raise BindingError("战绩参数示例：生涯、最近、页2、3、收藏、收藏页2、收藏3")
         return cls(TOPICS.get(topic, ""), favorites, detail, int(number))
 
 
@@ -117,6 +120,34 @@ def _detail(record, items, topic_id):
     return stats, sections
 
 
+def _career(history, career):
+    def difficulty(source, mode, grade):
+        parts = [label(source.get(key)) for key in (mode, grade)]
+        return " · ".join(part for part in parts if part != "—") or "—"
+
+    stats = [
+        ("最高达成难度", difficulty(history, "mode", "modeGrade")),
+        ("等级", label(history.get("bpLevel"))),
+        ("得分", label(history.get("score"))),
+    ]
+    sections = []
+    chars = _lineup(history, "chars")
+    if chars:
+        sections.append(("常用干员", [chars]))
+    clear = obj(career.get("clearInfo"))
+    mode = difficulty(clear, "difficulty", "grade")
+    if mode != "—":
+        sections.append(("通关难度", [mode]))
+    endings = clear.get("endings")
+    if isinstance(endings, list):
+        names = [label(e) for e in endings if isinstance(e, str) and e.strip()]
+        if names:
+            sections.append(("通关结局", ["、".join(names)]))
+    if not sections and all(value == "—" for _, value in stats):
+        raise BindingError("当前所选主题暂无生涯数据")
+    return stats, sections
+
+
 def report(data, query, name, server):
     selected = next((t for t in rows(data.get("topics")) if t.get("isSelected")), {})
     topic_id = selected.get("id") or query.topic
@@ -126,6 +157,10 @@ def report(data, query, name, server):
         (k for k, v in TOPICS.items() if v == topic_id), label(selected.get("name") or "当前主题")
     )
     history = obj(data.get("history"))
+    level = label(obj(data.get("gameUserInfo")).get("level"))
+    if query.career:
+        stats, sections = _career(history, obj(data.get("career")))
+        return Card(f"集成战略 / {title} · 生涯", name, server, level, stats, sections)
     kind = "收藏" if query.favorites else "最近"
     records = history.get("favourRecords" if query.favorites else "records")
     if not isinstance(records, list):
@@ -171,7 +206,7 @@ def report(data, query, name, server):
         f"集成战略 / {title} · {suffix}",
         name,
         server,
-        label(obj(data.get("gameUserInfo")).get("level")),
+        level,
         stats,
         sections,
     )
