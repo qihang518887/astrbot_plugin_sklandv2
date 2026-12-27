@@ -696,6 +696,44 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         data["charInfoMap"] = {f"char_{i:02}": {"name": f"干员{i:02}"} for i in range(16)}
         return data
 
+    async def test_roster_catalog_filter(self):
+        self.roster_fixture()
+        parse = self.main.roster.Query.parse
+        for term, expected in [
+            ("六星", {6}),
+            ("6★", {6}),
+            ("四-6星", {4, 5, 6}),
+            ("1星,五星", {1, 5}),
+        ]:
+            self.assertEqual(parse(term, "1").stars, expected)
+        for term in ("六-四星", "六五星", "7星", "0★", "6"):
+            with self.assertRaises(self.main.BindingError):
+                parse(term, "1")
+        catalog = self.bot.resources.catalog
+        catalog.load = AsyncMock(return_value={})
+
+        async def ask(term):
+            return (await replies(self.bot.skland_box(event(), term)))[0]
+
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            self.assertIn("干员02", await ask("精2"))
+            catalog.load.assert_not_awaited()
+            self.assertIn("目录不可用", await ask("六星"))
+            catalog.load.return_value = {
+                "char_02": NS(name="A", stars=6, profession="近卫"),
+                "char_05": NS(name="B", stars=5, profession="先锋"),
+                "char_08": NS(name="C", stars=6, profession="医疗"),
+                "char_16": NS(name="补充名称", stars=5, profession="近卫"),
+            }
+            text = await ask("五-六星,近卫,先锋,精2")
+            self.assertIn("干员02 · 6★ 近卫", text)
+            self.assertIn("干员05 · 5★ 先锋", text)
+            self.assertNotIn("干员08", text)
+            self.assertNotIn("补充名称", text)
+            self.assertIn("资料不足，未参与筛选：2", text)
+            self.assertIn("无法判断", await ask("一星"))
+            self.assertIn("补充名称", await ask("近卫,名:补充"))
+
     async def test_roster_query(self):
         await self.add_second()
         data = self.roster_fixture()

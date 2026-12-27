@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .accounts import BindingError
 from .cards import Card, label, obj
+from .catalog import PROFESSIONS
 from .exception import RequestException
 
 PAGE_SIZE = 16
@@ -63,6 +64,8 @@ class Query:
     page: int
     phases: set[int] = field(default_factory=set)
     potentials: set[int] = field(default_factory=set)
+    stars: set[int] = field(default_factory=set)
+    professions: set[str] = field(default_factory=set)
     name: str = ""
     order: str = ""
 
@@ -74,7 +77,15 @@ class Query:
         for term in re.split("[,，]", filters or "全部"):
             if term == "全部":
                 continue
-            if re.fullmatch("精[012]", term):
+            star_term = term.translate(str.maketrans("一二三四五六", "123456"))
+            if re.fullmatch(r"[1-6](?:-[1-6])?[星★]", star_term):
+                low, high = int(star_term[0]), int(star_term[-2])
+                if low > high:
+                    raise BindingError("星级范围应从低到高，例如四-六星")
+                q.stars.update(range(low, high + 1))
+            elif term in PROFESSIONS.values():
+                q.professions.add(term)
+            elif re.fullmatch("精[012]", term):
                 q.phases.add(int(term[-1]))
             elif re.fullmatch("潜[1-6]", term) or term == "满潜":
                 q.potentials.add(6 if term == "满潜" else int(term[-1]))
@@ -87,27 +98,50 @@ class Query:
         q.order = q.order or "练度"
         return q
 
-    def report(self, data, binding, name):
+    @property
+    def needs_catalog(self):
+        return bool(self.stars or self.professions)
+
+    def report(self, data, binding, name, catalog=None):
         status = obj(obj(data).get("status"))
         if str(status.get("uid")) != str(binding.uid) or not isinstance(data.get("chars"), list):
             raise RequestException("干员档案缺失或身份不匹配")
         info = obj(data.get("charInfoMap"))
+        if self.needs_catalog and not catalog and data["chars"]:
+            raise BindingError("干员目录不可用，请稍后重试或请管理员执行 /sklandresources box")
+        unknown = 0
         matches = []
         for raw in data["chars"]:
             try:
                 op = Operator.model_validate(raw)
             except ValidationError:
                 raise RequestException("干员档案格式异常") from None
-            title = label(obj(info.get(op.charId)).get("name") or op.charId)
+            entry = catalog.get(op.charId) if catalog else None
+            title = label(
+                obj(info.get(op.charId)).get("name") or (entry.name if entry else op.charId)
+            )
             if self.phases and op.evolvePhase not in self.phases:
                 continue
             if self.potentials and op.potentialRank + 1 not in self.potentials:
                 continue
+            if self.needs_catalog and not entry:
+                if obj(info.get(op.charId)).get("name") and self.name not in title.casefold():
+                    continue
+                unknown += 1
+                continue
             if self.name not in title.casefold():
                 continue
+            if entry:
+                if self.stars and entry.stars not in self.stars:
+                    continue
+                if self.professions and entry.profession not in self.professions:
+                    continue
+                title += f" · {entry.stars}★ {entry.profession}"
             rank = op.training if self.order == "练度" else (op.gainTime or 0,)
             matches.append((rank, op, title))
         if not matches:
+            if unknown:
+                raise BindingError(f"已知目录中无匹配，另有 {unknown} 名干员资料不足，无法判断")
             raise BindingError("没有符合条件的已持有干员" if data["chars"] else "暂无持有干员记录")
         matches.sort(key=lambda item: (tuple(-n for n in item[0]), item[1].charId))
         pages = (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE
@@ -120,9 +154,11 @@ class Query:
         ]
         stats = [
             ("持有", str(len(data["chars"]))),
-            ("符合", str(len(matches))),
+            ("已知符合" if unknown else "符合", str(len(matches))),
             ("页码", f"{self.page}/{pages}"),
         ]
+        if unknown:
+            stats.append(("资料不足，未参与筛选", str(unknown)))
         return Card(
             f"方舟干员 · {self.order}排序",
             label(name),

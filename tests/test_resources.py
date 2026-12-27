@@ -54,6 +54,34 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             raise httpx.ConnectError("offline")
         return httpx.Response(200, json=self.responses[url])
 
+    async def test_operator_catalog_cache_and_forms(self):
+        updater = ds.ResourceUpdater(ds.GachaTableData())
+        base = self.rules.rsplit("/", 1)[0]
+        main = base + "/character_table.json"
+        patch_url = base + "/char_patch_table.json"
+        entry = {"name": "阿米娅", "rarity": 4, "profession": "CASTER"}
+        self.responses[main] = {
+            "char_002": entry,
+            "token_1": entry,
+            "char_hidden": {**entry, "isNotObtainable": True},
+            "char_bad": {**entry, "rarity": True},
+        }
+        self.responses[patch_url] = {
+            "patchChars": {"char_1001": {**entry, "profession": "WARRIOR", "isNotObtainable": True}}
+        }
+        report = await updater.update("box")
+        self.assertEqual(report.count("已更新并缓存"), 2)
+        entries = await updater.catalog.load()
+        self.assertEqual(self.calls, [main, patch_url])
+        self.assertEqual(set(entries), {"char_002", "char_1001"})
+        self.assertEqual(entries["char_002"].profession, "术师")
+        self.assertEqual(entries["char_1001"].profession, "近卫")
+        self.assertEqual(entries["char_002"].stars, 5)
+        self.responses[main] = {"char_bad": None}
+        del self.responses[patch_url]
+        self.assertEqual((await updater.update("box")).count("沿用缓存"), 2)
+        self.assertEqual(await ds.OperatorCatalog().load(), entries)
+
     async def test_manual_update_scope_and_concurrency(self):
         ark = ds.GachaTableData()
         ef = ds.EfGachaPoolTableData()

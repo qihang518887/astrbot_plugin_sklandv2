@@ -10,6 +10,7 @@ from time import monotonic
 
 import httpx
 
+from . import catalog
 from .config import CACHE_DIR, PLUGIN_DIR, github_sources
 
 logger = logging.getLogger("skland_data_source")
@@ -229,20 +230,57 @@ class EfGachaPoolTableData:
 ef_gacha_pool_data = EfGachaPoolTableData()
 
 
+class OperatorCatalog:
+    def __init__(self):
+        self.sources = {
+            "character_table.json": _Source(CACHE_DIR / "character_table.json", catalog.parse),
+            "char_patch_table.json": _Source(
+                CACHE_DIR / "char_patch_table.json", lambda raw: catalog.parse(raw, patch=True)
+            ),
+        }
+        self.snapshots = {key: {} for key in self.sources}
+        self.lock = asyncio.Lock()
+
+    async def load(self, force=False):
+        async with self.lock:
+            if force or any(monotonic() >= src.due for src in self.sources.values()):
+                async with _client() as client:
+                    for key, source in self.sources.items():
+                        if force:
+                            source.due = 0
+                        urls = [
+                            url.rsplit("/", 1)[0] + "/" + key for url in GITHUB_GACHA_TABLE_URLS
+                        ]
+                        self.snapshots[key] = await source.refresh(
+                            client, github_sources(urls), self.snapshots[key]
+                        )
+            return {key: entry for table in self.snapshots.values() for key, entry in table.items()}
+
+    def report(self):
+        return [
+            f"{title}：{self.sources[key].status}（{len(self.snapshots[key])} 条）"
+            for key, title in zip(self.sources, ("干员主表", "职业形态补表"), strict=True)
+        ]
+
+
 class ResourceUpdater:
     """手动更新复用分析使用的表和锁；重复的管理员请求不排队。"""
 
     def __init__(self, ark):
         self.tables = {"ak": ark, "ef": ef_gacha_pool_data}
+        self.catalog = OperatorCatalog()
         self.lock = asyncio.Lock()
 
     async def update(self, game: str) -> str:
         key = game.strip().lower() or "all"
-        if key != "all" and key not in self.tables:
-            return "用法：/sklandresources [all|ak|ef]（仅公开卡池资料）"
+        if key not in ("all", "box") and key not in self.tables:
+            return "用法：/sklandresources [all|ak|ef|box]（卡池资料或干员目录）"
         if self.lock.locked():
             return "卡池资料正在更新，请稍后再试"
         async with self.lock:
+            if key == "box":
+                await self.catalog.load(force=True)
+                return "\n".join(self.catalog.report())
             lines = []
             for name, table in self.tables.items():
                 if key in (name, "all"):
