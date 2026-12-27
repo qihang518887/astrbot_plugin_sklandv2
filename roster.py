@@ -1,4 +1,4 @@
-"""只使用当前方舟档案的持有干员，不依赖另行下载的图鉴。"""
+"""按本人方舟档案查持有记录，或与公开目录比对未持有候选。"""
 
 import re
 from dataclasses import dataclass, field
@@ -70,6 +70,7 @@ class Query:
     branches: set[str] = field(default_factory=set)
     name: str = ""
     order: str = ""
+    missing: bool = False
 
     @classmethod
     def parse(cls, filters, page):
@@ -77,6 +78,9 @@ class Query:
             raise BindingError("页码应为正整数")
         q = cls(int(page))
         for term in re.split("[,，]", filters or "全部"):
+            if term == "未持有":
+                q.missing = True
+                continue
             if term == "全部":
                 continue
             star_term = term.translate(str.maketrans("一二三四五六", "123456"))
@@ -101,16 +105,51 @@ class Query:
                 q.order = term
             else:
                 raise BindingError("筛选示例：/sklandbox 精2,满潜,获取 1 或 /sklandbox 名:阿米娅")
+        if q.missing and (q.order or q.phases or q.potentials):
+            raise BindingError("未持有不能按练度、获取时间、精英阶段或潜能筛选排序")
         q.order = q.order or "练度"
         return q
 
     @property
     def needs_catalog(self):
-        return bool(self.stars or self.professions or self.positions or self.branches)
+        return bool(
+            self.missing or self.stars or self.professions or self.positions or self.branches
+        )
 
     @property
     def needs_names(self):
         return any(not branch.isascii() for branch in self.branches)
+
+    def _candidates(self, chars, status, catalog):
+        if not self.missing:
+            for raw in chars:
+                try:
+                    op = Operator.model_validate(raw)
+                except ValidationError:
+                    raise RequestException("干员档案格式异常") from None
+                yield op.charId, op
+            return
+        count = status.get("charCnt")
+        if type(count) is not int or count != len(chars) or not chars:
+            raise BindingError("档案干员总数缺失或与明细不符，无法可靠判断未持有")
+        owned = set()
+        for raw in chars:
+            key = obj(raw).get("charId")
+            if (
+                not isinstance(key, str)
+                or not re.fullmatch(r"char_[a-zA-Z0-9_]+", key)
+                or key in owned
+            ):
+                raise BindingError("档案干员标识缺失或重复，无法可靠判断未持有")
+            owned.add(key)
+        if not catalog or not any(entry.obtainable for entry in catalog.values()):
+            raise BindingError("可获取干员主表不可用，请管理员执行 /sklandresources box")
+        if not owned.issubset(catalog) or any(catalog[key].base_id not in catalog for key in owned):
+            raise BindingError("目录未覆盖全部持有记录，无法可靠判断未持有，请更新干员目录")
+        excluded = owned | {catalog[key].base_id for key in owned}
+        for key, entry in catalog.items():
+            if entry.obtainable and key not in excluded:
+                yield key, None
 
     def report(self, data, binding, name, catalog=None):
         status = obj(obj(data).get("status"))
@@ -121,21 +160,15 @@ class Query:
             raise BindingError("干员目录不可用，请稍后重试或请管理员执行 /sklandresources box")
         unknown = 0
         matches = []
-        for raw in data["chars"]:
-            try:
-                op = Operator.model_validate(raw)
-            except ValidationError:
-                raise RequestException("干员档案格式异常") from None
-            entry = catalog.get(op.charId) if catalog else None
-            title = label(
-                obj(info.get(op.charId)).get("name") or (entry.name if entry else op.charId)
-            )
-            if self.phases and op.evolvePhase not in self.phases:
+        for key, op in self._candidates(data["chars"], status, catalog):
+            entry = catalog.get(key) if catalog else None
+            title = label(obj(info.get(key)).get("name") or (entry.name if entry else key))
+            if op and self.phases and op.evolvePhase not in self.phases:
                 continue
-            if self.potentials and op.potentialRank + 1 not in self.potentials:
+            if op and self.potentials and op.potentialRank + 1 not in self.potentials:
                 continue
             if self.needs_catalog and not entry:
-                if obj(info.get(op.charId)).get("name") and self.name not in title.casefold():
+                if obj(info.get(key)).get("name") and self.name not in title.casefold():
                     continue
                 unknown += 1
                 continue
@@ -165,20 +198,27 @@ class Query:
                     title += f" · {entry.position}"
                 if self.branches:
                     title += f" · {entry.branch_name or entry.branch}"
-            rank = op.training if self.order == "练度" else (op.gainTime or 0,)
-            matches.append((rank, op, title))
+            if op:
+                rank = op.training if self.order == "练度" else (op.gainTime or 0,)
+                detail = op.detail()
+            else:
+                rank = (entry.stars,)
+                detail = "当前档案未列出"
+            matches.append((rank, key, title, detail))
         if not matches:
             if unknown:
                 raise BindingError(f"已知目录中无匹配，另有 {unknown} 名干员资料不足，无法判断")
+            if self.missing:
+                raise BindingError("当前可获取主表中没有符合筛选的未持有候选")
             raise BindingError("没有符合条件的已持有干员" if data["chars"] else "暂无持有干员记录")
-        matches.sort(key=lambda item: (tuple(-n for n in item[0]), item[1].charId))
+        matches.sort(key=lambda item: (tuple(-n for n in item[0]), item[1]))
         pages = (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE
         if self.page > pages:
             raise BindingError(f"筛选结果共 {pages} 页，请指定有效页码")
         start = (self.page - 1) * PAGE_SIZE
         sections = [
-            (f"#{i} {title}", [op.detail()])
-            for i, (_, op, title) in enumerate(matches[start : start + PAGE_SIZE], start + 1)
+            (f"#{i} {title}", [detail])
+            for i, (_, _, title, detail) in enumerate(matches[start : start + PAGE_SIZE], start + 1)
         ]
         stats = [
             ("持有", str(len(data["chars"]))),
@@ -188,7 +228,7 @@ class Query:
         if unknown:
             stats.append(("资料不足，未参与筛选", str(unknown)))
         return Card(
-            f"方舟干员 · {self.order}排序",
+            "未持有候选 · 仅当前可获取主表" if self.missing else f"方舟干员 · {self.order}排序",
             label(name),
             label(binding.channel_name),
             label(status.get("level")),

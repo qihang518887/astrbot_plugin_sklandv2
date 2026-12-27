@@ -24,10 +24,23 @@ class Entry:
     position: str = ""
     branch: str = ""
     branch_name: str = ""
+    obtainable: bool = False
+    base_id: str = ""
 
 
 def parse(raw, *, patch=False):
+    bases = {}
     if patch and isinstance(raw, dict):
+        infos = raw.get("infos", {})
+        if not isinstance(infos, dict):
+            raise TypeError("职业形态映射格式异常")
+        for base, info in infos.items():
+            ids = info.get("tmplIds", []) if isinstance(info, dict) else None
+            if not isinstance(ids, list):
+                raise TypeError("职业形态列表格式异常")
+            for key in ids:
+                if not isinstance(key, str) or bases.setdefault(key, base) != base:
+                    raise ValueError("职业形态映射异常")
         raw = raw.get("patchChars")
     if not isinstance(raw, dict):
         raise TypeError("干员目录格式错误")
@@ -52,6 +65,8 @@ def parse(raw, *, patch=False):
             profession,
             POSITIONS.get(position, "") if isinstance(position, str) else "",
             branch.strip().casefold() if isinstance(branch, str) else "",
+            obtainable=not patch and item.get("isNotObtainable") is False,
+            base_id=bases.get(key, "") if patch else key,
         )
     if not entries:
         raise ValueError("没有可用的干员目录条目")

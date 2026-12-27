@@ -696,6 +696,61 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         data["charInfoMap"] = {f"char_{i:02}": {"name": f"干员{i:02}"} for i in range(16)}
         return data
 
+    async def test_unowned_candidates_and_incomplete_records(self):
+        from importlib import import_module
+
+        parse = import_module(self.main.__package__ + ".catalog").parse
+        data = self.roster_fixture()
+        data["status"]["charCnt"] = 2
+        data["chars"] = [{"charId": "char_owned"}, {"charId": "char_form"}]
+        item = {"name": "持有者", "rarity": 5, "profession": "WARRIOR", "isNotObtainable": False}
+        entries = parse(
+            {
+                "char_owned": item,
+                "char_base": {**item, "name": "本体"},
+                "char_new": {**item, "name": "候选甲"},
+                "char_unknown": {k: v for k, v in item.items() if k != "isNotObtainable"},
+                "char_hidden": {**item, "isNotObtainable": True},
+                **{
+                    f"char_extra{i:02}": {**item, "rarity": 4, "name": f"候选{i:02}"}
+                    for i in range(16)
+                },
+            }
+        )
+        entries.update(
+            parse(
+                {
+                    "infos": {"char_base": {"tmplIds": ["char_form", "char_other"]}},
+                    "patchChars": {"char_form": item, "char_other": item},
+                },
+                patch=True,
+            )
+        )
+        self.bot.resources.catalog.load = AsyncMock(return_value=entries)
+
+        async def ask(term="未持有", page="1"):
+            return (await replies(self.bot.skland_box(event(), term, page)))[0]
+
+        for conflict in ("获取", "满潜", "精2", "练度"):
+            self.assertIn("不能", await ask("未持有," + conflict))
+        self.bot.api.get_ark_card.assert_not_awaited()
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = await ask("未持有,六星,近卫")
+            self.assertIn("符合：1", text)
+            self.assertIn("候选甲", text)
+            self.assertNotIn("本体", text)
+            self.assertNotIn("持有者", text)
+            self.assertNotIn("潜能", text)
+            self.assertIn("#17 候选15", await ask(page="2"))
+            self.assertIn("没有符合", await ask("未持有,医疗"))
+            for count in (None, True, 1, 3):
+                data["status"]["charCnt"] = count
+                self.assertIn("无法可靠判断", await ask())
+            data["status"]["charCnt"] = 2
+            for key in ("char_owned", "char_absent", " ", None):
+                data["chars"][1]["charId"] = key
+                self.assertIn("无法可靠判断", await ask())
+
     async def test_position_and_branch_filters(self):
         data = self.roster_fixture()
         data["chars"] = data["chars"][:4]
