@@ -110,7 +110,7 @@ def report(data, query, name, server):
     history = obj(data.get("history"))
     kind = "收藏" if query.favorites else "最近"
     records = history.get("favourRecords" if query.favorites else "records")
-    if not isinstance(records, list) or not all(isinstance(r, dict) and r for r in records):
+    if not isinstance(records, list):
         raise RequestException("战绩列表异常")
     if not records:
         raise BindingError(f"{title} · 暂无{kind}战绩")
@@ -118,7 +118,10 @@ def report(data, query, name, server):
     if query.detail:
         if n > len(records):
             raise BindingError(f"{kind}战绩编号范围：1–{len(records)}")
-        stats, sections = _detail(records[n - 1], obj(data.get("itemInfo")))
+        record = obj(records[n - 1])
+        if not record:
+            raise BindingError(f"查询失败：{kind}战绩 #{n} 数据异常，请尝试其他编号")
+        stats, sections = _detail(record, obj(data.get("itemInfo")))
         suffix = f"{kind} #{n}"
     else:
         pages = (len(records) + PAGE_SIZE - 1) // PAGE_SIZE
@@ -133,6 +136,9 @@ def report(data, query, name, server):
         ]
         sections = []
         for i, r in enumerate(records[start : start + PAGE_SIZE], start + 1):
+            if not obj(r):
+                sections.append((f"#{i} · 数据异常", ["本局详情暂不可用"]))
+                continue
             sections.append(
                 (
                     f"#{i} · {label(obj(r.get('band')).get('name'))}",

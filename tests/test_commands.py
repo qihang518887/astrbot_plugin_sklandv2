@@ -1177,7 +1177,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             data["history"]["favourRecords"] = []
             self.assertIn("暂无收藏", await ask("当前", "收藏"))
             data["history"]["records"][0] = None
-            self.assertIn("失败", await ask("当前", "1"))
+            self.assertIn("最近战绩 #1 数据异常", await ask("当前", "1"))
             data["topics"] = [{"id": "rogue_2", "isSelected": True}]
             self.assertIn("所选主题", await ask("界园", "最近"))
         self.bot.api.get_rogue_data.reset_mock()
@@ -1185,9 +1185,32 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("参数示例", await ask("当前", action))
         self.bot.api.get_rogue_data.assert_not_awaited()
 
+    async def test_rogue_preserves_slots_across_pages_and_lists(self):
+        history = self.rogue_fixture()["history"]
+        history["favourRecords"] = [
+            None, {}, "bad", *history["records"][:2], *history["favourRecords"]
+        ]
+        history["records"][0] = None
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            for topic in ("傀影", "水月", "萨米", "萨卡兹", "界园", "黑流树海"):
+                async def ask(action, topic=topic):
+                    return (await replies(self.bot.skland_rogue(event(), topic, action)))[0]
+
+                first = await ask("收藏")
+                for i in (1, 2, 3):
+                    self.assertIn(f"#{i} · 数据异常", first)
+                self.assertIn("#4 · 分队", first)
+                self.assertIn("收藏战绩 #2 数据异常", await ask("收藏2"))
+                for action in ("收藏页2", "收藏6"):
+                    text = await ask(action)
+                    self.assertIn("#6", text)
+                    self.assertIn("888 分", text)
+                self.assertIn("5 分", await ask("6"))
+                self.assertIn("范围：1–6", await ask("收藏7"))
+
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_rogue_png(self):
-        self.rogue_fixture()
+        self.rogue_fixture()["history"]["records"][1] = None
         for action in ("最近", "收藏1"):
             image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]
             self.assertEqual(image[:4], b"\x89PNG")
