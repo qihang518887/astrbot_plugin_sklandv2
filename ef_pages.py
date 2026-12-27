@@ -51,7 +51,9 @@ def pages(view):
                 info = (
                     f"{period.total_pulls} 抽 · 免费 {period.free_pulls} · 六星 {period.six_count}"
                 )
-                if category.key in ("weapon", "rerun_weapon"):
+                if category.key == "weapon":
+                    info += f" · 连续未出六星 {known(period.pity_count)} 次付费申领"
+                elif category.key == "rerun_weapon":
                     info += (
                         f" · 已垫 {known(period.pity_count)}/{period.pity_limit} {period.pity_unit}"
                     )

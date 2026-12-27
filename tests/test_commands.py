@@ -1559,6 +1559,32 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             for i in range(size)
         ]
 
+    async def test_ordinary_weapon_streak_uses_complete_claims(self):
+        pages = importlib.import_module(self.views.__package__ + ".ef_pages")
+        rows = [dict(r, poolId="weapon_a") for r in self.weapon_batch(1, 20, step=3)]
+        rows.append(dict(rows[0], seqId=60, isFree=True, rarity=6))
+        for index, expected in ((None, 2), (0, 1), (9, 1), (10, 0), (19, 0)):
+            batch = [dict(row) for row in rows]
+            if index is not None:
+                batch[index]["rarity"] = 6
+            view = self.ef_view(batch[::-1])
+            series = view.categories[0].pools[0]
+            self.assertEqual(series.periods[0].pity_count, expected)
+            self.assertIsNone(series.periods[0].pity_limit)
+            self.assertIsNone(series.six_star_limit)
+        old = [dict(rows[0], seqId=0, gachaTs=1699999999000)]
+        with patch.object(pages.renderer, "render_template", AsyncMock(return_value=None)) as render:
+            _, text = await pages.render_page(self.ef_view(old + rows), 1)
+            self.assertIn("连续未出六星 — 次付费申领", text)
+            self.assertNotIn("/80", text)
+            rows[1]["rarity"] = 6
+            _, text = await pages.render_page(self.ef_view(old + rows), 1)
+            self.assertIn("连续未出六星 1 次付费申领", text)
+            self.assertIn("连续未出六星 1 次付费申领", render.await_args.args[1]["groups"][0][1])
+            self.assertIn("消耗 —", text)
+            _, text = await pages.render_page(self.ef_view(self.weapon_batch(1)), 1)
+            self.assertIn("已垫 1/4 次申领", text)
+
     def test_ordinary_weapon_quota_counts_draws_not_sequence_runs(self):
         for step in (1, 3):
             rows = [dict(r, poolId="weapon_a") for r in self.weapon_batch(1, 20, step=step)]

@@ -169,6 +169,21 @@ class EfGachaPoolInfo(BaseModel):
         return count
 
     @property
+    def ordinary_weapon_streak(self) -> int | None:
+        """只统计当前记录末尾连续未出六星的完整付费申领，不推算保障上限。"""
+        count = 0
+        for group in self.records:
+            paid = [pull for pull in group.pulls if not pull.is_free]
+            if len(paid) % 10:
+                return None
+            # 组内按序号从新到旧排列，出六星的整批不计入连续次数。
+            for start in range(0, len(paid), 10):
+                if any(pull.rarity == 6 for pull in paid[start : start + 10]):
+                    return count
+                count += 1
+        return count
+
+    @property
     def rerun_weapon_batches(self) -> list[list[EfGachaPull]]:
         """付费申领批次，按时间正序；只数实际draw，不数序号间隙。
 

@@ -63,7 +63,7 @@ class EfPeriodView(BaseModel):
     six_count: int
     spook_count: int | None
     pity_count: int | None
-    pity_limit: int
+    pity_limit: int | None
     pity_unit: str
 
 
@@ -71,7 +71,7 @@ class EfPoolView(BaseModel):
     pool: EfGachaPoolInfo
     periods: list[EfPeriodView]
     rerun_progress: EfRerunProgress | None = None
-    six_star_limit: int = 80
+    six_star_limit: int | None = 80
 
 
 class EfCategoryView(BaseModel):
@@ -85,7 +85,7 @@ class EfCategoryView(BaseModel):
     average: float | None
     average_label: str
     pity_count: int | None
-    pity_limit: int
+    pity_limit: int | None
     pity_unit: str
     pity_label: str
     pools: list[EfPoolView]
@@ -184,8 +184,8 @@ def _project_category(
         average=average,
         average_label="UP平均" if up_average else "6★平均",
         pity_count=pity_count,
-        pity_limit=4 if key == "rerun_weapon" else 40 if key == "beginner" else 80,
-        pity_unit="次申领" if key == "rerun_weapon" else "抽",
+        pity_limit={"weapon": None, "rerun_weapon": 4, "beginner": 40}.get(key, 80),
+        pity_unit="次申领" if weapon else "抽",
         pity_label="" if weapon else "已垫抽数",
         pools=projected_pools[begin:limit],
     )
@@ -273,12 +273,12 @@ def _project_pool(pool: EfGachaPoolInfo) -> EfPoolView:
             pity_count=(
                 pool.rerun_weapon_period_pity(version)
                 if rerun_weapon
-                else period_pool.pity_count
+                else period_pool.ordinary_weapon_streak
                 if pool.pool_category == "weapon"
                 else None
             ),
-            pity_limit=4 if rerun_weapon else 80,
-            pity_unit="次申领" if rerun_weapon else "抽",
+            pity_limit=4 if rerun_weapon else None if pool.pool_category == "weapon" else 80,
+            pity_unit="次申领" if pool.pool_category == "weapon" else "抽",
         )
 
     complete_weapon_pulls = (
@@ -373,5 +373,5 @@ def _project_pool(pool: EfGachaPoolInfo) -> EfPoolView:
         pool=pool,
         periods=list(periods.values()),
         rerun_progress=_rerun_progress(pool),
-        six_star_limit=40 if rerun_weapon else 80,
+        six_star_limit=40 if rerun_weapon else None if pool.pool_category == "weapon" else 80,
     )
