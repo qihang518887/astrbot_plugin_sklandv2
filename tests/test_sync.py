@@ -98,7 +98,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ef_gift_only_page_and_six_categories_per_server(self):
         self.api.get_grant_code = self.api.get_role_token = AsyncMock(return_value="x")
-        draw = dict(pull(0), seqId="5", kind="draw")
+        draw = dict(pull(0), seqId="5", kind="draw", isFree=False)
         gift = {"seqId": "7", "kind": "gift_weapon"}
         weapon = dict(draw, weaponId="wp", poolId="weapon")
         self.api._request = AsyncMock(
@@ -118,6 +118,56 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         [(_, first), (_, second)] = await self.sync.merge("one", batches)
         self.assertEqual({r["_pool_type"] for r in first}, {"Standard", "Weapon"})
         self.assertEqual(second, [])
+
+    async def test_ef_raw_cursor_and_legacy_weapon(self):
+        legacy = dict(pull(0), seqId="30", weaponId="wp", poolVersion="2")
+        gift = dict(legacy, kind="gift_weapon_box", seqId="21")
+        self.api._request = AsyncMock(
+            side_effect=[
+                page(legacy, gift, more=True),
+                page({"kind": "gift_weapon", "seqId": "14"}, more=True),
+                page(dict(legacy, seqId=3, kind="draw")),
+            ]
+        )
+        rows = await self.api.get_all_ef_gacha_records("x", "1", "Weapon")
+        self.assertEqual(
+            [c.kwargs["params"].get("seq_id") for c in self.api._request.await_args_list],
+            [None, "21", "14"],
+        )
+        self.assertEqual([r["seqId"] for r in rows], ["30", 3])
+        self.assertEqual([r["isFree"] for r in rows], [False, False])
+        self.assertEqual(rows[0]["poolVersion"], 2)
+        self.api._request = AsyncMock(
+            side_effect=[
+                page(legacy, more=True),
+                page(dict(pull(0), kind="draw", seqId="4", isFree=True)),
+            ]
+        )
+        rows = await self.api.get_all_ef_gacha_records("x", "1", "Joint")
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["isFree"])
+        self.assertEqual(self.api._request.await_args.kwargs["params"]["seq_id"], "30")
+
+    async def test_ef_bad_draw_aborts_before_merge(self):
+        draw = dict(pull(1), kind="draw", seqId="8", isFree=False)
+        for changes in (
+            {"isFree": None},
+            {"isFree": "false"},
+            {"seqId": 2**63},
+            {"gachaTs": "-2"},
+            {"poolVersion": []},
+            {"rarity": True},
+            {"poolId": " "},
+            {"charId": {}},
+            {"isNew": []},
+            {"charName": []},
+        ):
+            self.api._request = AsyncMock(
+                side_effect=[page(draw, more=True), page(dict(draw, **changes))]
+            )
+            with self.assertRaises(RequestException):
+                await self.api.get_all_ef_gacha_records("x", "1", "Rerun")
+        self.assertFalse(self.sync.path.exists())
 
     async def test_ef_failures_do_not_publish_partial_results(self):
         for last in (

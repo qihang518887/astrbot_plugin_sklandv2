@@ -18,6 +18,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
+from .ef_records import draws, sequence
 from .exception import (
     ClientConfigError,
     LoginException,
@@ -922,13 +923,10 @@ class SklandAPI:
             if response.get("code") != 0:
                 raise RequestException("获取终末地抽卡记录失败")
             items, more = self._page(response.get("data"))
-            records.extend(
-                dict(item, _item_type=item_type, _pool_type=pool) for item in items
-                if item.get("kind", "draw" if weapon else None) == "draw"
-            )
+            records.extend(draws(items, pool))
             if not more:
                 return records
-            cursor = str(items[-1].get("seqId"))
-            if not cursor.isdecimal() or ("seq_id" in params and int(cursor) >= int(params["seq_id"])):
+            cursor = sequence(items[-1].get("seqId"))
+            if "seq_id" in params and int(cursor) >= int(params["seq_id"]):
                 raise RequestException("终末地抽卡分页游标异常")
             params["seq_id"] = cursor

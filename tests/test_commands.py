@@ -81,6 +81,8 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         cls.views = importlib.import_module(root.name + ".gacha_view")
 
     async def asyncSetUp(self):
+        data_dir = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.temp.name)))
+        self.enterContext(patch.object(self.main.StarTools, "get_data_dir", return_value=data_dir))
         self.bot = self.main.SklandPluginV2(
             NS(send_message=AsyncMock()), {"auto_sign_delay": 0, "auto_download_assets": False}
         )
@@ -1325,6 +1327,34 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         text = (await replies(self.bot.skland_import(event())))[-1]
         self.assertIn("失败", text)
         self.bot.history.merge.assert_not_awaited()
+
+    async def test_ef_missing_free_flag_preserves_history(self):
+        self.card_fixtures()
+        api = self.bot.api
+        owner = self.main.owner_of(event())
+        first, _ = self.main.characters(api.get_binding_list.return_value[1:])
+        row = {
+            "gachaTs": "1700000000000",
+            "seqId": "1",
+            "poolId": "special_x",
+            "charId": "c",
+            "rarity": 6,
+            "_pool_type": "Special",
+            "isFree": True,
+        }
+        await self.bot.history.merge(owner, [(first, [row])])
+        before = self.bot.history.path.read_bytes()
+        api.get_grant_code = api.get_role_token = AsyncMock(return_value="dummy")
+        broken = dict(row, kind="draw", seqId="2")
+        del broken["isFree"]
+        api._request = AsyncMock(
+            return_value={"code": 0, "data": {"list": [broken], "hasMore": False}}
+        )
+        user = await self.bot.accounts.require(owner)
+        _, batches, cached = await self.bot._sync(owner, user, "endfield", "1:endfield:66:1:11")
+        self.assertTrue(cached)
+        self.assertEqual(batches, [(first, [row])])
+        self.assertEqual(before, self.bot.history.path.read_bytes())
 
     async def test_ef_cached_only_for_verified_role(self):
         self.card_fixtures()
