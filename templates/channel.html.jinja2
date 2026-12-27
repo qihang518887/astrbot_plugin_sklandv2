@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:32px;background:#111a22;color:#eef6fb;font:20px/1.6 'Microsoft YaHei','Noto Sans CJK SC',sans-serif;overflow-wrap:anywhere}
+header,footer{display:flex;justify-content:space-between;align-items:center;color:#9ab4c3;font:16px monospace;letter-spacing:1px}
+header{border-top:5px solid #64e4db;padding-top:16px}h1{font-size:33px;margin:16px 0 24px}
+article{margin:12px 0;padding:19px 24px;background:#202f3b;border-left:3px solid #457987}
+h2{margin:0 0 8px;color:#76e3dc;font-size:19px}p{margin:0;white-space:pre-wrap}footer{margin-top:24px}
+</style><body>
+<header>RHODES ISLAND / CHANNEL<span>{{ card.server }}</span></header>
+<h1>{{ card.title }} · {{ card.name }}</h1>
+{% for title, lines in card.sections %}<article><h2>{{ title }}</h2>{% for line in lines %}<p>{{ line }}</p>{% endfor %}</article>{% endfor %}
+<footer>森空岛助手{% for key,value in card.stats %}<span>{{ key }} · {{ value }}</span>{% endfor %}</footer>
+</body></html>

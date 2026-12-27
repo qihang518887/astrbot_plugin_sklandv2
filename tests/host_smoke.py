@@ -82,7 +82,7 @@ async def smoke(root: Path):
             event = AstrMessageEvent(text, msg, meta, group or "42")
             event.is_at_or_wake_command = True
             handlers = star_handlers_registry.get_handlers_by_module_name(plugin.module_path)
-            assert len(handlers) == 21, len(handlers)
+            assert len(handlers) == 22, len(handlers)
             hits = [h for h in handlers if all(f.filter(event, config) for f in h.event_filters)]
             assert len(hits) == 1, (text, len(hits))
             params = event.get_extra("parsed_params", {})
@@ -90,6 +90,8 @@ async def smoke(root: Path):
 
         assert "/sklandstatus" in (await command("skland"))[0]
         assert "仅管理员" in (await command("sklandresources ak"))[0]
+        assert "私聊" in (await command("sklandchannel 赞", "77"))[0]
+        assert "登录" in (await command("sklandchannel 赞页2 1:arknights:55:1:55"))[0]
         assert "私聊" in (await command("sklandlogin dummy", "77"))[0]
         assert "订阅" in (await command("sklandgroup", "77"))[0]
         assert "暂无" in (await command("sklandstatus", "77"))[0]

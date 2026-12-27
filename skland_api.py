@@ -33,6 +33,7 @@ class _PrivateRequestFilter(logging.Filter):
         message = record.getMessage()
         return not any(marker in message for marker in (
             "ef-webview.hypergryph.com/api/record/",
+            "ak-webview.hypergryph.com/sub-server/communication-channel/",
             "as.hypergryph.com/general/v1/scan_status",
             "zonai.skland.com/api/v1/game/arknights/rogue",
             "ak-user-center=",

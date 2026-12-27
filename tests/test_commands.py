@@ -424,6 +424,98 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         image = (await replies(self.bot.skland_efwar(event(), "19", "7", "1:endfield:66:2:12")))[0]
         self.assertEqual(image[:4], b"\x89PNG")
 
+    async def test_channel_private_role_and_pagination(self):
+        self.card_fixtures()
+        api = self.bot.api
+        httpx = self.api.httpx
+        api.get_grant_code = AsyncMock(return_value="grant")
+        api.get_role_token = AsyncMock(return_value="role")
+        before = copy.deepcopy(self.bot.db)
+        command = self.bot.skland_channel
+        self.assertIn("私聊", (await replies(command(event(group="g"))))[0])
+        self.assertIn("参数示例", (await replies(command(event(), "页0")))[0])
+        self.assertIn("20 页", (await replies(command(event(), "161")))[0])
+        api.get_authorization.assert_not_awaited()
+        await replies(command(event(), "页1", "1:arknights:99:1:99"))
+        api.get_grant_code.assert_not_awaited()
+        calls = []
+
+        def respond(req):
+            calls.append(req)
+            if req.method == "POST":
+                self.assertTrue(req.url.path.endswith("/auth/token"))
+                self.assertNotIn("authorization", req.headers)
+                data = {"accessToken": "test_bearer"}
+            else:
+                self.assertEqual(req.headers["authorization"], "Bearer test_bearer")
+                self.assertEqual(req.url.params["category"], "favorites")
+                self.assertEqual(req.url.params["limit"], "8")
+                first = "cursor" not in req.url.params
+                data = {
+                    "posts": [
+                        {
+                            "author": {"name": "通讯员"},
+                            "content": "第一条" if first else "第二条",
+                            "likedBy": [{"name": "private_marker"}],
+                        }
+                    ],
+                    "hasMore": first,
+                    "nextCursor": "opaque",
+                }
+            return httpx.Response(200, json={"code": 0, "data": data})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        with (
+            patch.object(httpx, "AsyncClient", return_value=client),
+            patch.object(self.main.channel.ChannelCard, "image", AsyncMock(return_value=None)),
+        ):
+            text = (await replies(command(event(), "赞2", "1:arknights:55:1:55")))[0]
+        self.assertIn("#2", text)
+        self.assertIn("第二条", text)
+        self.assertNotIn("第一条", text)
+        self.assertNotIn("private_marker", text)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[-1].url.params["cursor"], "opaque")
+        self.assertTrue(client.is_closed)
+        api.get_role_token.assert_awaited_once_with("55", "grant")
+        self.assertEqual(before, self.bot.db)
+
+    async def test_channel_bad_responses(self):
+        ch = self.main.channel
+        httpx = self.api.httpx
+        api = self.bot.api
+        api.get_grant_code = AsyncMock(return_value="grant")
+        api.get_role_token = AsyncMock(return_value="role")
+        query = ch.Query.parse("页3")
+        for response, error in [
+            ({"code": 1001}, ch.LoginException),
+            ({"code": 0, "data": {"posts": [], "hasMore": True}}, ch.RequestException),
+            (
+                {"code": 0, "data": {"posts": [], "hasMore": True, "nextCursor": "repeat"}},
+                ch.RequestException,
+            ),
+            ({"code": 0, "data": {"posts": [], "hasMore": False}}, ch.BindingError),
+            ({"code": 0, "data": {"posts": [], "hasMore": "false"}}, ch.RequestException),
+        ]:
+
+            def respond(req, payload=response):
+                if req.method == "POST":
+                    return httpx.Response(200, json={"code": 0, "data": {"accessToken": "bearer"}})
+                return httpx.Response(200, json=payload)
+
+            client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+            with patch.object(httpx, "AsyncClient", return_value=client), self.assertRaises(error):
+                await query.load(api, "dummy", "55")
+
+    @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
+    async def test_channel_png(self):
+        ch = self.main.channel
+        card = ch.Query.parse("").card(
+            ([(1, ch.Post(title="值班记录", content="<测试>" * 60))], True)
+        )
+        self.assertIn("下一页", card.text())
+        self.assertEqual((await card.image())[:4], b"\x89PNG")
+
     def garrison_fixture(self):
         self.card_fixtures()
         api = self.bot.api
