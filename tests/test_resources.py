@@ -1,0 +1,134 @@
+"""公开资料加载：所有网络与时间均由测试控制。"""
+
+import asyncio
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
+
+import httpx
+
+package = ModuleType("_resources_plugin")
+package.__path__ = [str(Path(__file__).resolve().parents[1])]
+sys.modules[package.__name__] = package
+from _resources_plugin import data_source as ds
+
+
+class ResourceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.cache = self.root / "cache"
+        self.ef = self.cache / "ef.json"
+        self.clock = 100
+        self.calls = []
+        self.responses = {}
+        self.enterContext(
+            patch.multiple(
+                ds,
+                CACHE_DIR=self.cache,
+                EF_POOL_CACHE_FILE=self.ef,
+                PLUGIN_DIR=self.root,
+                monotonic=lambda: self.clock,
+                github_sources=lambda xs: xs[-1:],
+            )
+        )
+        client = httpx.AsyncClient
+        self.enterContext(
+            patch.object(
+                httpx,
+                "AsyncClient",
+                side_effect=lambda **kw: client(transport=httpx.MockTransport(self.get), **kw),
+            )
+        )
+        self.rules = ds.GITHUB_GACHA_TABLE_URLS[-1]
+        self.details = ds.PRTS_GACHA_TABLE_URL
+        self.end = ds.EF_GACHA_POOL_TABLE_URLS[-1]
+
+    async def get(self, request):
+        url = str(request.url)
+        self.calls.append(url)
+        await asyncio.sleep(0)
+        if url not in self.responses:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(200, json=self.responses[url])
+
+    async def test_invalid_proxy_reads_cache_without_direct_request(self):
+        self.cache.mkdir()
+        self.ef.write_text('{"p":{"pool_name":"cached"}}', encoding="utf-8")
+        source = ds.EfGachaPoolTableData()
+        with patch.object(httpx, "AsyncClient", side_effect=httpx.InvalidURL("sensitive")) as init:
+            with self.assertLogs(ds.logger, level="WARNING") as logs:
+                self.assertTrue(await source.load())
+            self.assertNotIn("sensitive", str(logs.output))
+            init.assert_called_once()
+        self.assertEqual(source.get_pool("p").pool_name, "cached")
+        self.assertEqual(self.calls, [])
+
+    async def test_independent_retry_and_restart(self):
+        source = ds.GachaTableData()
+        self.responses[self.rules] = {"gachaPoolClient": [{"gachaPoolId": "a", "gachaRuleType": 0}]}
+        self.assertTrue(all(await asyncio.gather(*(source.load() for _ in range(5)))))
+        self.assertEqual(self.calls, [self.rules, self.details])
+        self.assertEqual(source.gacha_details, [])
+        self.responses[self.details] = {
+            "gachaPoolClient": [
+                {"gachaPoolId": "a", "gachaPoolDetail": {"detailInfo": {"upCharInfo": {}}}}
+            ]
+        }
+        self.clock += 59
+        await source.load()
+        self.assertEqual(len(self.calls), 2)
+        self.clock += 1
+        await source.load()
+        self.assertEqual(self.calls, [self.rules, self.details, self.details])
+        self.assertEqual(source.gacha_details[0]["gachaPoolId"], "a")
+        self.clock += 86400
+        self.responses[self.rules]["gachaPoolClient"].append(None)
+        self.responses[self.details] = {"gachaPoolClient": []}
+        await source.load()
+        self.assertEqual(len(self.calls), 5)
+        self.responses.clear()
+        restarted = ds.GachaTableData()
+        self.assertTrue(await restarted.load())
+        self.assertEqual(restarted.gacha_table, source.gacha_table)
+        self.assertEqual(restarted.gacha_details, source.gacha_details)
+        self.assertTrue(restarted.gacha_table and restarted.gacha_details)
+
+    async def test_ef_legacy_recovery_and_bad_refresh(self):
+        legacy = self.root / ".cache" / self.ef.name
+        legacy.parent.mkdir()
+        legacy.write_text('{"p":{"pool_name":"old"}}', encoding="utf-8")
+        source = ds.EfGachaPoolTableData()
+        await asyncio.gather(source.load(), source.load())
+        self.assertEqual(self.calls, [self.end])
+        self.assertEqual(source.get_pool("p").pool_name, "old")
+        self.responses[self.end] = {"p": {"pool_name": "new"}}
+        self.clock += 60
+        await source.load()
+        original = self.ef.read_bytes()
+        self.assertEqual(source.get_pool("p").pool_name, "new")
+        self.responses[self.end] = {"p": {"pool_name": "partial"}, "bad": {}}
+        self.assertTrue(await source.load(force=True))
+        self.assertEqual(source.get_pool("p").pool_name, "new")
+        self.assertEqual(self.ef.read_bytes(), original)
+        self.responses.clear()
+        restarted = ds.EfGachaPoolTableData()
+        await restarted.load()
+        self.assertEqual(restarted.get_pool("p").pool_name, "new")
+
+    async def test_no_cache_then_recover_and_failed_replace(self):
+        source = ds.EfGachaPoolTableData()
+        self.assertFalse(await source.load())
+        self.assertFalse(self.ef.exists())
+        self.clock += 60
+        self.responses[self.end] = {"p": {"pool_name": "valid"}}
+        self.assertTrue(await source.load())
+        previous = self.ef.read_bytes()
+        self.responses[self.end] = {"p": {"pool_name": "latest"}}
+        with patch.object(Path, "replace", side_effect=OSError("read only")):
+            await source.load(force=True)
+        self.assertEqual(source.get_pool("p").pool_name, "latest")
+        self.assertEqual(self.ef.read_bytes(), previous)
+        self.assertEqual(list(self.cache.iterdir()), [self.ef])
