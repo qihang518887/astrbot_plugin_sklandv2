@@ -249,6 +249,49 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await updater.update("box")).count("沿用缓存"), 2)
         self.assertEqual(await ds.OperatorCatalog().load(), entries)
 
+    async def test_identical_cache_skips_write_but_not_order_change(self):
+        url = self.rules.rsplit("/", 1)[0] + "/handbook_info_table.json"
+        records = {
+            "char_a": {"storyTextAudio": [{"stories": [{"storyText": "【性别】女"}]}]},
+            "char_b": {"extra": "x" * 70000},
+        }
+        self.responses[url] = {"handbookDict": records}
+        source = ds.OperatorCatalog().handbook
+        async with self.client(transport=httpx.MockTransport(self.get)) as client:
+            await source.refresh(client, [url], {})
+            cold = ds.OperatorCatalog().handbook
+            with patch.object(ds, "_publish", side_effect=AssertionError("重复写盘")):
+                cached = await cold.refresh(client, [url], {})
+                self.assertEqual(list(cached), ["char_a", "char_b"])
+                self.assertIn("缓存无变化", cold.status)
+                self.assertEqual(self.calls, [url, url])
+            original = source.path.read_bytes()
+            source.path.write_bytes(original + b"!")
+            source.due = 0
+            await source.refresh(client, [url], cached)
+            self.assertEqual(source.path.read_bytes(), original)
+            self.responses[url] = {"handbookDict": dict(reversed(records.items()))}
+            source.due = 0
+            await source.refresh(client, [url], cached)
+            self.assertEqual(list(source._decode(source.path.read_bytes())), ["char_b", "char_a"])
+
+    async def test_ef_equivalent_cache_and_repair(self):
+        table = ds.EfGachaPoolTableData()
+        self.cache.mkdir()
+        self.responses[self.end] = {"p": {"pool_name": "甲"}}
+        self.ef.write_text(ds.json.dumps(self.responses[self.end], indent=4), encoding="utf-8")
+        with patch.object(ds, "_publish", side_effect=AssertionError("重复写盘")):
+            self.assertTrue(await table.load(force=True))
+            self.assertIn("缓存无变化", table.report()[0])
+        for broken in (b"{", b'{"p":{}}', None):
+            if broken is None:
+                self.ef.unlink()
+            else:
+                self.ef.write_bytes(broken)
+            self.assertTrue(await table.load(force=True))
+            self.assertIn("已更新并缓存", table.report()[0])
+            self.assertEqual(ds.json.loads(self.ef.read_bytes()), self.responses[self.end])
+
     async def test_cancel_waits_for_cache_publication(self):
         updater = ds.ResourceUpdater(ds.GachaTableData())
         self.responses[self.rules] = {"gachaPoolClient": [{"gachaPoolId": "a", "gachaRuleType": 0}]}

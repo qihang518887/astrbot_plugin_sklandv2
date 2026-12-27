@@ -45,6 +45,20 @@ def _publish(path, content):
         raise
 
 
+def _same_bytes(path, content):
+    # 档案的键顺序决定实装排序；分块比对，避免再读一整份大表到内存。
+    try:
+        with path.open("rb") as stream:
+            view = memoryview(content)
+            for start in range(0, len(view), 65536):
+                chunk = view[start : start + 65536]
+                if stream.read(len(chunk)) != chunk:
+                    return False
+            return not stream.read(1)
+    except OSError:
+        return False
+
+
 def _ark_pools(raw):
     pools = raw.get("gachaPoolClient") if isinstance(raw, dict) else None
     if not isinstance(pools, list) or not pools:
@@ -122,6 +136,15 @@ class _Source:
     def _decode(self, content):
         return self.parse(json.loads(content))
 
+    def _unchanged(self, content, snapshot):
+        return _same_bytes(self.path, content)
+
+    def _store(self, content, snapshot):
+        if self._unchanged(content, snapshot):
+            return False
+        _publish(self.path, content)
+        return True
+
     async def _download(self, client, url):
         response = await client.get(url)
         response.raise_for_status()
@@ -146,9 +169,9 @@ class _Source:
                 continue
             try:
                 # 取消不能停止已运行的线程；持锁等原子替换完成，再允许新实例写入。
-                writing = asyncio.create_task(asyncio.to_thread(_publish, self.path, content))
+                writing = asyncio.create_task(asyncio.to_thread(self._store, content, snapshot))
                 try:
-                    await asyncio.shield(writing)
+                    changed = await asyncio.shield(writing)
                 except asyncio.CancelledError:
                     await asyncio.gather(writing, return_exceptions=True)
                     raise
@@ -156,7 +179,7 @@ class _Source:
                 self.status = "已更新，仅内存可用（缓存写入失败）"
                 logger.warning("%s 缓存写入失败：%s", self.path.name, type(exc).__name__)
             else:
-                self.status = "已更新并缓存"
+                self.status = "已更新并缓存" if changed else "已校验，缓存无变化"
             self.due = monotonic() + REFRESH_SECONDS
             return snapshot
 
@@ -209,10 +232,18 @@ class GachaTableData:
         ]
 
 
+class _EfPoolSource(_Source):
+    def _unchanged(self, content, snapshot):
+        try:
+            return self._decode(self.path.read_bytes()) == snapshot
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+            return False
+
+
 class EfGachaPoolTableData:
     def __init__(self) -> None:
         self.pool_table: dict = {}
-        self._source = _Source(
+        self._source = _EfPoolSource(
             EF_POOL_CACHE_FILE, _endfield, PLUGIN_DIR / ".cache" / EF_POOL_CACHE_FILE.name
         )
         self._lock = asyncio.Lock()
