@@ -130,6 +130,22 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RequestException):
                 await self.api.get_all_ef_gacha_records("x", "1", "Special")
 
+    async def test_garrison_signed_request(self):
+        self.api.get_device_id = AsyncMock(return_value="device")
+        self.api._request = AsyncMock(return_value={"code": 0, "data": {}})
+        cred = Credential("stub", "test")
+        await self.api.get_garrison_resources(cred)
+        await self.api.get_garrison(cred, "55", "a&b")
+        base = "https://zonai.skland.com/api/ms/game/arknights/garrison/"
+        calls = self.api._request.await_args_list
+        self.assertEqual(
+            [c.args[1] for c in calls], [base + "resource", base + "info?uid=55&activityId=a%26b"]
+        )
+        for call in calls:
+            headers = {k.lower() for k in call.kwargs["headers"]}
+            self.assertIn("sign", headers)
+            self.assertNotIn("x-transformed", headers)
+
     async def test_war_echoes_signed_request(self):
         self.api.get_device_id = AsyncMock(return_value="device")
         self.api._request = AsyncMock(

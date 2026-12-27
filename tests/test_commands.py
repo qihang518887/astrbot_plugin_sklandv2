@@ -388,6 +388,106 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         image = (await replies(self.bot.skland_efwar(event(), "19", "7", "1:endfield:66:2:12")))[0]
         self.assertEqual(image[:4], b"\x89PNG")
 
+    def garrison_fixture(self):
+        self.card_fixtures()
+        api = self.bot.api
+        api.get_garrison_resources = AsyncMock(
+            return_value={
+                "resources": [
+                    {
+                        "versionInfo": {"activityId": "act", "versionId": v},
+                        "bandInfo": {"x": {"name": v + "策略"}},
+                    }
+                    for v in ("新", "旧")
+                ]
+            }
+        )
+        record = {
+            "id": "a",
+            "activityId": "act",
+            "versionId": "旧",
+            "bandId": "x",
+            "mode": "测试",
+            "gameStartTs": 10,
+            "gameEndTs": 70,
+            "completeState": 1,
+            "trophyBefore": 10,
+            "trophyAfter": 9,
+            "acBossInfo": [{"isHidden": True, "isKilled": True}, {"isHidden": True}],
+            "chessSquad": [{"chessInfo": {"charName": "队员"}}],
+        }
+        history = {
+            "records": [dict(record, id=str(i)) for i in range(5)],
+            "favourRecords": [dict(record, versionId="未知")],
+        }
+        api.get_garrison = AsyncMock(
+            return_value={"history": history, "career": {"totalTrophyCnt": 0}}
+        )
+        return history
+
+    async def test_garrison_view_and_archive(self):
+        await self.add_second()
+        h = self.garrison_fixture()
+        self.bot.config["show_player_name"] = False
+
+        async def ask(action):
+            return (
+                await replies(self.bot.skland_garrison(event(), action, "1:arknights:55:1:55"))
+            )[0]
+
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = await ask("页2")
+            self.bot.api.get_garrison.assert_awaited_once_with(
+                self.bot.api.get_credential.return_value, "55", "act"
+            )
+            self.bot.api.get_authorization.assert_awaited_with("fake")
+            for word in (
+                "#5",
+                "旧策略",
+                "本期已归档：5",
+                "归档用时：00:05:00",
+                "领袖/其中隐秘：5/5",
+                "生涯奖杯：0",
+                "平台用户",
+            ):
+                self.assertIn(word, text)
+            for word in ("#4", "新策略", "博士"):
+                self.assertNotIn(word, text)
+            text = await ask("收藏1")
+            self.assertIn("策略 x", text)
+            self.assertIn("队员", text)
+            self.assertIn("-1", text)
+            self.assertIn("范围", await ask("收藏2"))
+            self.assertIn("共 2 页", await ask("页3"))
+            h["records"] = [dict(h["records"][0], gameEndTs=1)]
+            text = await ask("1")
+            self.assertIn("本期已归档：5", text)
+            self.assertIn("归档用时：—", text)
+            h["favourRecords"] = []
+            self.assertIn("暂无收藏", await ask("收藏"))
+            h["records"] = [None]
+            self.assertIn("失败", await ask("最近"))
+            self.bot.api.get_garrison.reset_mock()
+            self.bot.api.get_garrison_resources.return_value = {"resources": []}
+            self.assertIn("失败", await ask("最近"))
+            self.bot.api.get_garrison.assert_not_awaited()
+
+    def test_garrison_archive_scope(self):
+        g = self.main.garrison
+        path = self.bot.history.path.with_name("scope.sqlite3")
+        record = g.Match(id="same", activityId="a", gameStartTs=10, gameEndTs=30)
+        self.assertEqual(g.archive(path, "u", "r", "a", [record, record]), (1, 20, 0, 0))
+        for scope in [("u", "r", "b"), ("other", "r", "a"), ("u", "other", "a")]:
+            self.assertEqual(g.archive(path, *scope, [])[0], 0)
+        self.assertEqual(g.archive(path, "u", "r", "b", [record])[0], 0)
+
+    @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
+    async def test_garrison_png(self):
+        self.garrison_fixture()
+        for action in ("最近", "收藏1"):
+            image = (await replies(self.bot.skland_garrison(event(), action)))[0]
+            self.assertEqual(image[:4], b"\x89PNG")
+
     def roster_fixture(self):
         self.card_fixtures()
         data = self.bot.api.get_ark_card.return_value

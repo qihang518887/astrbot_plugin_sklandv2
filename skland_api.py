@@ -672,6 +672,16 @@ class SklandAPI:
 
     async def _game_data(self, cred: Credential, path: str, query: dict) -> dict:
         url = f"https://zonai.skland.com/api/v1/game/{path}?{urlencode(query)}"
+        return await self._signed_data(cred, url)
+
+    async def get_garrison_resources(self, cred: Credential) -> dict:
+        return await self._signed_data(cred, "https://zonai.skland.com/api/ms/game/arknights/garrison/resource")
+
+    async def get_garrison(self, cred: Credential, uid: str, activity_id: str) -> dict:
+        query = urlencode({"uid": uid, "activityId": activity_id})
+        return await self._signed_data(cred, f"https://zonai.skland.com/api/ms/game/arknights/garrison/info?{query}")
+
+    async def _signed_data(self, cred: Credential, url: str) -> dict:
         headers = self._get_signed_headers(url, "GET", None, cred, await self.get_device_id())
         response = await self._request("GET", url, headers=headers)
         if response.get("code") == 10000:
