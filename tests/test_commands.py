@@ -2232,6 +2232,59 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("没有卡池", await ask("池4-"))
             self.assertEqual(capture.await_count, count)
 
+    async def test_ef_up_metadata_fallback(self):
+        model = importlib.import_module(self.views.__package__ + ".schemas.endfield.gacha.base")
+        table = self.views.ef_gacha_pool_data
+        content = self.bot.api.get_ef_gacha_content = AsyncMock()
+        item = {"id": "c", "name": "甲", "rarity": 6}
+        incomplete = model.EfGachaContentPool(up6_name="甲", all=[dict(item, id=" ")])
+        row = {
+            "_pool_type": "Special",
+            "poolId": "special_x",
+            "charId": "c",
+            "charName": "甲",
+            "seqId": 1,
+            "gachaTs": 1700000000000,
+            "rarity": 6,
+            "isFree": False,
+        }
+
+        async def resolve(*, cached=False):
+            grouped = self.bot.view._group_ef_records([row])
+            await self.bot.view._apply_ef_pool_info(grouped, "1", local_only=cached)
+            return grouped.special_pools[0].up_six_chars
+
+        with patch.object(table, "pool_table", {"special_x": incomplete}):
+            self.assertEqual(await resolve(cached=True), [])
+            content.assert_not_awaited()
+            content.return_value = {"pool": {"up6_name": "甲", "all": [item]}}
+            self.assertEqual(await resolve(), ["c"])
+            content.assert_awaited_once_with("special_x", "1")
+            table.pool_table["special_x"] = model.EfGachaContentPool(up6_name="甲", all=[item])
+            self.assertEqual(await resolve(), ["c"])
+            content.assert_awaited_once()
+        with patch.object(table, "pool_table", {}):
+            for broken in (
+                [1],
+                {"pool": [1]},
+                {"pool": {"up6_name": "甲", "all": [dict(item, id={})]}},
+            ):
+                content.return_value = broken
+                self.assertEqual(await resolve(), [])
+            self.card_fixtures()
+            first, _ = self.main.characters(self.bot.api.get_binding_list.return_value[1:])
+            self.bot.history.fetch = AsyncMock(return_value=[(first, [row])])
+            content.return_value = {"pool": [1]}
+            with (
+                patch.object(table, "load", AsyncMock()),
+                patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)) as render,
+            ):
+                cmd = self.bot.skland_endgacha(event(), "1:endfield:66:1:11")
+                text = (await replies(cmd))[-1]
+                for output in (text, render.await_args.args[0]):
+                    self.assertIn("6★ 1（歪 —） · UP平均 —", output)
+                    self.assertIn("甲", output)
+
     async def test_ef_pages(self):
         pages = importlib.import_module(self.views.__package__ + ".ef_pages")
         records = [

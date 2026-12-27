@@ -138,47 +138,28 @@ class GachaView:
         return await render_page(view, page, pools=pools)
 
     async def _apply_ef_pool_info(self, grouped, server_id: str, *, local_only=False):
-        """为每个 SPECIAL / WEAPON 卡池补充 UP 角色信息
+        """本地资料无法确认六星 UP 时才补查；历史回退不联网。"""
+        from pydantic import ValidationError
 
-        优先使用本地 GachaPoolTable 数据，缺失时调用 Content API 兜底。
-        """
+        from .schemas.endfield.gacha.base import EfGachaContentResponse
+
         target_pools = grouped.special_pools + grouped.rerun_pools + grouped.weapon_pools
         for pool in target_pools:
-            local_pool = ef_gacha_pool_data.get_pool(pool.pool_id)
-            if local_pool:
-                pool.up_six_chars = local_pool.up_six_char_ids
-                pool.up6_img = local_pool.up6_image or local_pool.rotate_image
-                pool.up6_name = local_pool.up6_name
-                continue
-
-            if local_only:
-                continue
-            # 本地无数据，调 API 兜底
-            try:
+            info = ef_gacha_pool_data.get_pool(pool.pool_id)
+            ids = info.up_six_char_ids if info else []
+            if not ids and not local_only:
                 content = await self.api.get_ef_gacha_content(pool.pool_id, server_id)
-                if not content:
-                    continue
-                pool_data = content.get("pool", {})
-                if not pool_data:
-                    continue
-                # 解析 up6 信息
-                up6_name = pool_data.get("up6_name", "")
-                up6_image = pool_data.get("up6_image", "")
-                rotate_image = pool_data.get("rotate_image", "")
-                all_items = pool_data.get("all", []) or []
-                up_ids = []
-                if up6_name:
-                    for item in all_items:
-                        if not isinstance(item, dict):
-                            continue
-                        if item.get("rarity") == 6 and item.get("name") == up6_name:
-                            up_ids.append(item.get("id", ""))
-                pool.up_six_chars = [i for i in up_ids if i]
-                pool.up6_img = up6_image or rotate_image
-                pool.up6_name = up6_name
-                logger.info(f"卡池 {pool.pool_name}({pool.pool_id}) UP信息已通过 API 兜底获取")
-            except (ValueError, TypeError, KeyError) as e:
-                logger.warning(f"获取卡池 UP 信息失败：{type(e).__name__}")
+                if content is not None:
+                    try:
+                        info = EfGachaContentResponse.model_validate(content).pool
+                    except ValidationError:
+                        logger.warning("终末地卡池资料格式异常，UP 统计保留未知")
+                    else:
+                        ids = info.up_six_char_ids
+            if info:
+                pool.up_six_chars = ids
+                pool.up6_img = info.up6_image or info.rotate_image
+                pool.up6_name = info.up6_name
 
     def _group_ef_records(self, records: list[dict]):
         """保留每抽期次；武器身份优先于角色池分类。"""

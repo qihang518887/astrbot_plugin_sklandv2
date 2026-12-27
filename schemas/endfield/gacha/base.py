@@ -1,5 +1,6 @@
 """终末地抽卡记录基础模型"""
 from typing import Any
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -106,9 +107,13 @@ class EfGachaContentPool(BaseModel):
         仅返回 up6_name 对应的条目（当期真正的UP），
         rotate_list 中的其他轮换角色不算UP（抽到算歪）。
         """
-        if self.up6_name:
-            return [c.id for c in self.all if c.rarity == 6 and c.name == self.up6_name]
-        return []
+        name = self.up6_name.strip()
+        if not name:
+            return []
+        return [
+            c.id.strip() for c in self.all
+            if c.rarity == 6 and c.name.strip() == name and c.id.strip()
+        ]
 
     @property
     def category(self) -> str:

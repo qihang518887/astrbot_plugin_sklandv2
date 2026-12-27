@@ -692,7 +692,7 @@ class SklandAPI:
     async def get_ef_gacha_content(self, pool_id: str, server_id: str) -> dict | None:
         """获取终末地卡池内容（UP角色信息）
 
-        当本地 GachaPoolTable 数据没有该卡池时使用此 API 兜底。
+        当本地卡池资料无法确认 UP 时使用此 API 兜底。
 
         Args:
             pool_id: 卡池ID（如 special_xxx, weaponbox_xxx）
@@ -709,7 +709,7 @@ class SklandAPI:
         }
         try:
             data = await self._request("GET", url, params=params)
-            if data.get("code") != 0:
+            if type(data.get("code")) is not int or data["code"] != 0:
                 logger.warning("获取终末地卡池内容失败")
                 return None
             return data.get("data")
