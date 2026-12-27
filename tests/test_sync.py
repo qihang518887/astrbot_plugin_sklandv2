@@ -130,6 +130,22 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RequestException):
                 await self.api.get_all_ef_gacha_records("x", "1", "Special")
 
+    async def test_rogue_identity_and_error_response(self):
+        self.api.get_device_id = AsyncMock(return_value="device")
+        self.api._request = AsyncMock(
+            side_effect=[{"code": 0, "data": {"history": {}}}, {"code": 0, "data": None}]
+        )
+        cred = Credential("secret_token", "secret_cred")
+        await self.api.get_rogue_data(cred, "55", "rogue_6", user_id="101")
+        args, kwargs = self.api._request.await_args
+        self.assertEqual(
+            args[1],
+            "https://zonai.skland.com/api/v1/game/arknights/rogue?uid=55&targetUserId=101&topicId=rogue_6",
+        )
+        self.assertIn("sign", kwargs["headers"])
+        with self.assertRaises(RequestException):
+            await self.api.get_rogue_data(cred, "55", "", user_id="101")
+
     async def test_signed_account_lookup_requires_valid_identity(self):
         self.api.get_device_id = AsyncMock(return_value="device")
         self.api._request = AsyncMock(

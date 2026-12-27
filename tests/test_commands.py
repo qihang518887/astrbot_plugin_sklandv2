@@ -260,6 +260,74 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+    def rogue_fixture(self):
+        self.card_fixtures()
+        record = {
+            "score": 0,
+            "success": 0,
+            "modeGrade": 5,
+            "mode": "挑战",
+            "endTs": "1700000000",
+            "band": {"name": "分队"},
+            "lastStage": "关卡",
+            "lastChars": [{"name": "干员甲"}],
+            "gainRelicList": ["item1"],
+        }
+        data = {
+            "history": {
+                "records": [dict(record, score=i) for i in range(6)],
+                "favourRecords": [dict(record, success=1, score=888)],
+            },
+            "itemInfo": {"item1": {"name": "测试收藏品"}},
+            "gameUserInfo": {"name": "private", "level": 100},
+        }
+        self.bot.api.get_rogue_data = AsyncMock(return_value=data)
+        return data
+
+    async def test_rogue_topics_paging_and_favorites(self):
+        await self.add_second()
+        data = self.rogue_fixture()
+        self.bot.config["show_player_name"] = False
+
+        async def ask(topic, action):
+            return (
+                await replies(self.bot.skland_rogue(event(), topic, action, "1:arknights:55:1:55"))
+            )[0]
+
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            for n, topic in enumerate(["傀影", "水月", "萨米", "萨卡兹", "界园", "黑流树海"], 1):
+                text = await ask(topic, "页2")
+                self.assertIn("#6", text)
+                self.assertNotIn("#5", text)
+                self.assertNotIn("private", text)
+                self.assertNotIn("博士", text)
+                self.bot.api.get_rogue_data.assert_awaited_with(
+                    self.bot.api.get_credential.return_value, "55", f"rogue_{n}", user_id="101"
+                )
+            self.assertIn("0 分", await ask("当前", "1"))
+            text = await ask("当前", "收藏1")
+            for word in ("胜利", "888 分", "干员甲", "测试收藏品"):
+                self.assertIn(word, text)
+            self.assertIn("范围", await ask("当前", "收藏2"))
+            self.assertIn("共 2 页", await ask("当前", "页3"))
+            data["history"]["favourRecords"] = []
+            self.assertIn("暂无收藏", await ask("当前", "收藏"))
+            data["history"]["records"][0] = None
+            self.assertIn("失败", await ask("当前", "1"))
+            data["topics"] = [{"id": "rogue_2", "isSelected": True}]
+            self.assertIn("所选主题", await ask("界园", "最近"))
+        self.bot.api.get_rogue_data.reset_mock()
+        for action in ("0", "-1", "页", "收藏0", "收藏页0"):
+            self.assertIn("参数示例", await ask("当前", action))
+        self.bot.api.get_rogue_data.assert_not_awaited()
+
+    @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
+    async def test_rogue_png(self):
+        self.rogue_fixture()
+        for action in ("最近", "收藏1"):
+            image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]
+            self.assertEqual(image[:4], b"\x89PNG")
+
     async def test_profile_identity_and_fallback(self):
         await self.add_second()
         self.card_fixtures()

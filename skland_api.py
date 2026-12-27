@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import httpx
 
@@ -670,21 +670,22 @@ class SklandAPI:
             logger.warning("获取终末地卡池内容请求失败")
             return None
 
-    async def get_rogue_data(self, cred: Credential, uid: str, topic_id: str) -> dict | None:
-        """获取肉鸽数据"""
-        did = await self.get_device_id()
-        url = f"https://zonai.skland.com/api/v1/game/arknights/rogue?uid={uid}&targetUserId={cred.token}&topicId={topic_id}"
-        headers = self._get_signed_headers(url, "GET", None, cred, did)
+    async def _game_data(self, cred: Credential, path: str, query: dict) -> dict:
+        url = f"https://zonai.skland.com/api/v1/game/{path}?{urlencode(query)}"
+        headers = self._get_signed_headers(url, "GET", None, cred, await self.get_device_id())
+        response = await self._request("GET", url, headers=headers)
+        if response.get("code") == 10000:
+            raise UnauthorizedException("凭证已失效")
+        if response.get("code") == 10002:
+            raise LoginException("登录已过期")
+        if response.get("code") != 0 or not isinstance(response.get("data"), dict):
+            raise RequestException("查询游戏数据失败")
+        return response["data"]
 
-        try:
-            response = await self._request("GET", url, headers=headers)
-            if response.get("code") != 0:
-                logger.warning("获取肉鸽数据失败")
-                return None
-            return response.get("data")
-        except RequestException:
-            logger.warning("获取肉鸽数据请求失败")
-            return None
+    async def get_rogue_data(self, cred: Credential, uid: str, topic_id: str, *, user_id: str) -> dict:
+        return await self._game_data(cred, "arknights/rogue", {
+            "uid": uid, "targetUserId": user_id, "topicId": topic_id,
+        })
 
     async def get_scan(self) -> str:
         """获取扫码登录二维码ID"""

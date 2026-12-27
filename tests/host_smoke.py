@@ -82,7 +82,7 @@ async def smoke(root: Path):
             event = AstrMessageEvent(text, msg, meta, group or "42")
             event.is_at_or_wake_command = True
             handlers = star_handlers_registry.get_handlers_by_module_name(plugin.module_path)
-            assert len(handlers) == 16, len(handlers)
+            assert len(handlers) == 17, len(handlers)
             hits = [h for h in handlers if all(f.filter(event, config) for f in h.event_filters)]
             assert len(hits) == 1, (text, len(hits))
             params = event.get_extra("parsed_params", {})
@@ -97,6 +97,8 @@ async def smoke(root: Path):
         assert "登录" in (await command("sklandarkcard"))[0]
         assert "登录" in (await command("sklandendcard 2:endfield:1:2:3"))[0]
         assert "正整数" in (await command("sklandendgacha 2:endfield:1:2:3 0"))[0]
+        assert "登录" in (await command("sklandrogue 界园 收藏1 1:arknights:55:1:55"))[0]
+        assert "可选主题" in (await command("sklandrogue 未知"))[0]
         bot.api.get_authorization = AsyncMock(return_value="auth")
         bot.api.get_credential = AsyncMock(return_value=object())
         bot.api.get_binding_list = AsyncMock(return_value=[])

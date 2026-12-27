@@ -13,6 +13,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools, register
 
+from . import rogue
 from .accounts import (
     GROUPS,
     Accounts,
@@ -22,7 +23,7 @@ from .accounts import (
     status_text,
     summary,
 )
-from .cards import load_card
+from .cards import label, load_card
 from .config import configure_resources
 from .exception import LoginException, RequestException, UnauthorizedException
 from .gacha_sync import GachaSync
@@ -44,6 +45,7 @@ HELP = """🎮 森空岛 V2
 /sklandcard [编号] · 查看角色，私聊显示角色码
 /sklandarkcard [角色码] · 方舟博士档案
 /sklandendcard [角色码] · 终末地管理员档案
+/sklandrogue [主题] [最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
 /sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
 /sklandarkgacha [角色码] · 明日方舟抽卡分析
 /sklandendgacha [角色码] [页码] · 终末地七类抽卡分析
@@ -64,7 +66,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.4.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.5.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -337,13 +339,36 @@ class SklandPluginV2(Star):
             card = await load_card(
                 self.api, user, cred, role, self.config.get("show_player_name", True)
             )
-            image = await card.image()
-            await self.accounts.require(owner, user)
-            if image:
-                return event.chain_result([Comp.Image.fromBytes(image)])
-            return event.plain_result(card.text())
+            return await self._card_result(event, owner, user, card)
         except ACCOUNT_ERRORS as exc:
             return event.plain_result(failure("查询角色档案", exc))
+
+    async def _card_result(self, event, owner, user, card):
+        image = await card.image()
+        await self.accounts.require(owner, user)
+        if image:
+            return event.chain_result([Comp.Image.fromBytes(image)])
+        return event.plain_result(card.text())
+
+    @filter.command("sklandrogue")
+    async def skland_rogue(
+        self, event: AstrMessageEvent, topic: str = "", action: str = "", choice: str = ""
+    ):
+        try:
+            query = rogue.Query.parse(topic, action)
+            owner = owner_of(event)
+            user, cred, role = await resolve_role(self.accounts, owner, "arknights", choice)
+            uid = user.get("account_id") or await self.api.get_account_id(cred)
+            data = await self.api.get_rogue_data(cred, role.uid, query.topic, user_id=uid)
+            name = (
+                role.nickname
+                if self.config.get("show_player_name", True)
+                else user.get("last_username")
+            )
+            card = rogue.report(data, query, label(name), label(role.channel_name))
+            yield await self._card_result(event, owner, user, card)
+        except ACCOUNT_ERRORS as exc:
+            yield event.plain_result(failure("查询集成战略", exc))
 
     async def _sync(self, owner, user, game=None, choice=""):
         async with self._sync_slots:
