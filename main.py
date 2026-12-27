@@ -89,7 +89,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.23.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.24.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -119,7 +119,48 @@ class SklandPluginV2(Star):
                 replace_existing=True,
                 misfire_grace_time=3600,
             )
+        if self.config.get("auto_update_resources", False):
+            self.scheduler.add_job(
+                self._daily_resources,
+                "cron",
+                hour=9,
+                minute=0,
+                id="sklandv2_daily_resources",
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=3600,
+            )
+        if self.scheduler.get_jobs() and not self.scheduler.running:
             self.scheduler.start()
+
+    async def _daily_resources(self):
+        if self._closing or not self.config.get("auto_update_resources", False):
+            return
+        report = await self._refresh_resources("all", daily=True)
+        log = logger.warning if "失败" in report else logger.info
+        log("每日公开资料刷新：" + report.replace("\n", "；"))
+
+    async def _refresh_resources(self, game, *, daily=False):
+        if self._closing:
+            return "插件正在重载，请稍后再试"
+        update = (
+            self.resources.update(game, include_catalog=True)
+            if daily else self.resources.update(game)
+        )
+        task = asyncio.create_task(update)
+        self._tasks.add(task)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if self._closing and not asyncio.current_task().cancelling():
+                return "插件正在重载，已停止刷新"
+            raise
+        finally:
+            self._tasks.discard(task)
 
     async def terminate(self):
         self._closing = True
@@ -653,7 +694,7 @@ class SklandPluginV2(Star):
         if not event.is_admin():
             yield event.plain_result("仅管理员可用")
             return
-        yield event.plain_result(await self.resources.update(game))
+        yield event.plain_result(await self._refresh_resources(game))
 
     @filter.command("sklandusers")
     async def skland_users(self, event: AstrMessageEvent):

@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import ModuleType
@@ -247,6 +248,52 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         del self.responses[patch_url]
         self.assertEqual((await updater.update("box")).count("沿用缓存"), 2)
         self.assertEqual(await ds.OperatorCatalog().load(), entries)
+
+    async def test_cancel_waits_for_cache_publication(self):
+        updater = ds.ResourceUpdater(ds.GachaTableData())
+        self.responses[self.rules] = {"gachaPoolClient": [{"gachaPoolId": "a", "gachaRuleType": 0}]}
+        loop = asyncio.get_running_loop()
+        entered, resume = asyncio.Event(), threading.Event()
+        publish = ds._publish
+
+        def pause_write(path, content):
+            loop.call_soon_threadsafe(entered.set)
+            if resume.wait(3):
+                publish(path, content)
+
+        with patch.object(ds, "_publish", pause_write):
+            task = asyncio.create_task(updater.update("ak"))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertTrue(updater.lock.locked())
+                self.assertFalse(task.done())
+            finally:
+                resume.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertTrue((self.cache / "ark_rules.json").exists())
+        self.assertFalse(updater.lock.locked())
+
+    async def test_daily_refresh_holds_lock_through_catalog(self):
+        updater = ds.ResourceUpdater(ds.GachaTableData())
+        updater.tables["ef"] = ds.EfGachaPoolTableData()
+        entered, resume = asyncio.Event(), asyncio.Event()
+
+        async def wait_catalog(*, force):
+            self.assertTrue(force)
+            entered.set()
+            await resume.wait()
+
+        updater.catalog.load = wait_catalog
+        daily = asyncio.create_task(updater.update("all", include_catalog=True))
+        await asyncio.wait_for(entered.wait(), 2)
+        self.assertEqual(self.calls, [self.rules, self.details, self.end])
+        self.assertIn("正在更新", await updater.update("ak"))
+        resume.set()
+        self.assertIn("干员主表", await daily)
+        self.assertFalse(updater.lock.locked())
 
     async def test_manual_update_scope_and_concurrency(self):
         ark = ds.GachaTableData()

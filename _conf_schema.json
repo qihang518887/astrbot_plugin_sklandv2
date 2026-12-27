@@ -5,6 +5,12 @@
     "default": true,
     "hint": "开启后，每天定时为所有已绑定的森空岛账号自动签到"
   },
+  "auto_update_resources": {
+    "description": "每天自动更新公开游戏资料",
+    "type": "bool",
+    "default": false,
+    "hint": "按宿主本地时间每天 09:00 刷新两游戏卡池和方舟干员目录，不同步玩家历史，不推送消息"
+  },
   "auto_sign_hour": {
     "description": "自动签到时间(小时)",
     "type": "int",

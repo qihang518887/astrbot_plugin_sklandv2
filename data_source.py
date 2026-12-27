@@ -145,7 +145,13 @@ class _Source:
                 logger.debug("%s 下载或校验失败：%s", self.path.name, type(exc).__name__)
                 continue
             try:
-                await asyncio.to_thread(_publish, self.path, content)
+                # 取消不能停止已运行的线程；持锁等原子替换完成，再允许新实例写入。
+                writing = asyncio.create_task(asyncio.to_thread(_publish, self.path, content))
+                try:
+                    await asyncio.shield(writing)
+                except asyncio.CancelledError:
+                    await asyncio.gather(writing, return_exceptions=True)
+                    raise
             except OSError as exc:
                 self.status = "已更新，仅内存可用（缓存写入失败）"
                 logger.warning("%s 缓存写入失败：%s", self.path.name, type(exc).__name__)
@@ -394,26 +400,26 @@ class OperatorCatalog:
 
 
 class ResourceUpdater:
-    """手动更新复用分析使用的表和锁；重复的管理员请求不排队。"""
+    """手动和定时刷新互斥；复用分析使用的表和锁，不排队。"""
 
     def __init__(self, ark):
         self.tables = {"ak": ark, "ef": ef_gacha_pool_data}
         self.catalog = OperatorCatalog()
         self.lock = asyncio.Lock()
 
-    async def update(self, game: str) -> str:
+    async def update(self, game: str, *, include_catalog=False) -> str:
         key = game.strip().lower() or "all"
         if key not in ("all", "box") and key not in self.tables:
             return "用法：/sklandresources [all|ak|ef|box]（卡池资料或干员目录）"
         if self.lock.locked():
-            return "卡池资料正在更新，请稍后再试"
+            return "公开资料正在更新，请稍后再试"
         async with self.lock:
-            if key == "box":
-                await self.catalog.load(force=True)
-                return "\n".join(self.catalog.report())
             lines = []
             for name, table in self.tables.items():
                 if key in (name, "all"):
                     await table.load(force=True)
                     lines.extend(table.report())
+            if key == "box" or include_catalog:
+                await self.catalog.load(force=True)
+                lines.extend(self.catalog.report())
             return "\n".join(lines)

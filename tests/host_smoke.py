@@ -72,6 +72,7 @@ async def smoke(root: Path):
         plugin = ctx.get_registered_star(name)
         bot = plugin.star_cls
         assert bot.scheduler.running and bot.config["max_users"] == 0
+        assert not bot.config["auto_update_resources"]
 
         async def command(text, group=""):
             msg = AstrBotMessage()
@@ -157,6 +158,8 @@ async def smoke(root: Path):
         bot.history.fetch = pending_fetch
         importing = asyncio.create_task(command("sklandimport"))
         await asyncio.wait_for(entered.wait(), 3)
+        bot.config["auto_update_resources"] = True
+        bot.config.save_config()
         ok, err = await manager.reload(name)
         assert ok, err
         assert stopped.is_set()
@@ -180,7 +183,17 @@ async def smoke(root: Path):
         adapter.send_by_session.assert_awaited_once()
         session, chain = adapter.send_by_session.await_args.args
         assert session.session_id == "42" and chain.chain[0].text == "ok"
+        current = plugin.star_cls
+        job = current.scheduler.get_job("sklandv2_daily_resources")
+        assert job is not None
+        entered.clear()
+        stopped.clear()
+        current.resources.update = pending_fetch
+        daily = asyncio.create_task(job.func())
+        await asyncio.wait_for(entered.wait(), 3)
         await manager._terminate_plugin(plugin)
+        await asyncio.wait_for(daily, 3)
+        assert stopped.is_set() and not current._tasks
         await asyncio.sleep(0)
         assert not plugin.star_cls.scheduler.running
         installer.install.assert_not_called()

@@ -1355,10 +1355,29 @@ class Commands(unittest.IsolatedAsyncioTestCase):
 
     async def test_scheduler_start_stop(self):
         await self.bot.initialize()
+        self.assertIsNone(self.bot.scheduler.get_job("sklandv2_daily_resources"))
         self.assertIsNotNone(self.bot.scheduler.get_job("sklandv2_auto_sign"))
         await self.bot.terminate()
         await asyncio.sleep(0)
         self.assertFalse(self.bot.scheduler.running)
+
+    async def test_daily_resources_without_sign(self):
+        self.bot.config.update(auto_sign_enabled=False, auto_update_resources=True)
+        await self.bot.initialize()
+        job = self.bot.scheduler.get_job("sklandv2_daily_resources")
+        self.assertIsNone(self.bot.scheduler.get_job("sklandv2_auto_sign"))
+        self.assertEqual((job.next_run_time.hour, job.next_run_time.minute), (9, 0))
+        self.assertEqual(job.max_instances, 1)
+        self.assertTrue(job.coalesce)
+        update = self.bot.resources.update = AsyncMock(return_value="更新失败，沿用缓存")
+        with patch.object(self.main.logger, "warning") as warn:
+            await job.func()
+            warn.assert_called_once()
+        self.bot.config["auto_update_resources"] = False
+        await job.func()
+        update.assert_awaited_once_with("all", include_catalog=True)
+        self.assertFalse(self.bot._tasks)
+        await self.bot.terminate()
 
     async def test_legacy_and_cross_platform_read_only(self):
         self.bot.db["sklandv2_users"]["99"] = {"token": "other", "umo": "p:GroupMessage:1"}
