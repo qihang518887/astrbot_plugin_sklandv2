@@ -2,6 +2,7 @@
 
 from .accounts import BindingError
 from .cards import Card, label
+from .data_source import ef_gacha_pool_data
 from .exception import RequestException
 from .schemas.endfield.war_echoes import WarEchoesView
 
@@ -23,6 +24,31 @@ def duration(value):
     return f"{seconds // 60}分{seconds % 60:02d}秒" if seconds > 0 else "—"
 
 
+def _operator_names():
+    # 仅借用已经加载的公开资料，不为历史战绩触发资源下载。
+    names = {}
+    for pool in ef_gacha_pool_data.pool_table.values():
+        if pool.pool_gacha_type != "char":
+            continue
+        for item in pool.all:
+            if item.id and item.name.strip():
+                name = item.name.strip()
+                if names.setdefault(item.id, name) != name:
+                    names[item.id] = None
+    return names
+
+
+def _member(char, index, names):
+    identity = label(names.get(char.charId) or char.charId or f"队员{index}")
+    parts = [identity]
+    for key, title in (("level", "等级"), ("evolvePhase", "精英"), ("potentialLevel", "潜能")):
+        if key in char.model_fields_set:
+            parts.append(f"{title} {getattr(char, key)}")
+    if char.property.value:
+        parts.append(label(char.property.value))
+    return " · ".join(parts)
+
+
 def report(view: WarEchoesView):
     season, week, honor = view.season, view.week, view.honor
     stats = [
@@ -42,6 +68,7 @@ def report(view: WarEchoesView):
             ],
         )
     ]
+    names = None
     for group in week.dungeonGroups:
         dungeon = group.selected_dungeon
         lines = [f"{group.star} 星" + (" · 额外目标达成" if group.plusTask else "")]
@@ -60,7 +87,10 @@ def report(view: WarEchoesView):
                 best = dungeon.bestRecord
                 lines.append("最佳用时：" + duration(best.passTs))
                 if best.chars:
-                    lines.append("队伍等级：" + " / ".join(str(c.level) for c in best.chars))
+                    if names is None:
+                        names = _operator_names()
+                    lines.append("最佳通关队伍：")
+                    lines.extend(_member(c, i, names) for i, c in enumerate(best.chars, 1))
             if dungeon.enemies:
                 lines.append("敌人：" + "、".join(label(e.name or e.id) for e in dungeon.enemies))
         sections.append((label(group.name), lines))

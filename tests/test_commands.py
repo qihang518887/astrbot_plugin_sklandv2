@@ -311,7 +311,20 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             "cruelDungeon": {
                 "isPass": True,
                 "name": "高难度",
-                "bestRecord": {"passTs": "83.5", "chars": [{"level": 80}]},
+                "bestRecord": {
+                    "passTs": "83.5",
+                    "chars": [
+                        {
+                            "charId": "chr_a",
+                            "level": 80,
+                            "potentialLevel": 0,
+                            "evolvePhase": 3,
+                            "property": {"value": "灼热"},
+                        },
+                        {"charId": "chr_b", "level": 70},
+                        {"level": 60},
+                    ],
+                },
             },
         }
         week = {
@@ -352,6 +365,42 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.api.get_war_echoes = AsyncMock(return_value=data)
         return data
 
+    async def test_efwar_historical_team_uses_only_loaded_names(self):
+        self.war_fixture()
+        model = importlib.import_module(self.views.__package__ + ".schemas.endfield.gacha.base")
+        pools = {
+            name: model.EfGachaContentPool.model_validate(
+                {
+                    "pool_gacha_type": "char",
+                    "all": [
+                        {"id": "chr_a", "name": "甲", "rarity": 6},
+                        {"id": "chr_b", "name": name, "rarity": 5},
+                    ]
+                }
+            )
+            for name in ("乙", "异名")
+        }
+        pools["weapon"] = model.EfGachaContentPool.model_validate(
+            {"pool_gacha_type": "weapon", "all": [{"id": "chr_a", "name": "剑", "rarity": 6}]}
+        )
+        table = self.views.ef_gacha_pool_data
+        with (
+            patch.object(table, "pool_table", pools),
+            patch.object(table, "load", AsyncMock()) as load,
+            patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)) as render,
+        ):
+            cmd = self.bot.skland_efwar(event(), "19", "7", "1:endfield:66:2:12")
+            text = (await replies(cmd))[0]
+            for output in (text, render.await_args.args[0]):
+                self.assertIn("甲 · 等级 80 · 精英 3 · 潜能 0 · 灼热", output)
+                self.assertIn("chr_b · 等级 70", output)
+                self.assertIn("队员3 · 等级 60", output)
+                self.assertNotIn("异名", output)
+                self.assertEqual(output.count("潜能"), 1)
+            load.assert_not_awaited()
+            self.bot.api.get_endfield_card.assert_not_awaited()
+            self.bot.api.get_war_echoes.assert_awaited_once()
+
     async def test_efwar_relative_season_and_identity(self):
         await self.add_second()
         self.war_fixture()
@@ -371,6 +420,8 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                 "铜荣勋：2",
                 "高难度",
                 "1分23秒",
+                "最佳通关队伍",
+                "chr_a · 等级 80",
                 "尚未通关",
                 "平台用户",
             ]:
