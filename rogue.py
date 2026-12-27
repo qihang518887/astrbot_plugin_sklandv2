@@ -1,5 +1,6 @@
 """集成战略：按接口原顺序独立编号，不在收藏和最近战绩之间回退。"""
 
+import json
 from dataclasses import dataclass
 
 from .accounts import BindingError
@@ -44,10 +45,36 @@ class Query:
         return cls(TOPICS.get(topic, ""), favorites, detail, int(number))
 
 
+def _difficulty(source, mode="mode", grade="modeGrade"):
+    parts = [label(source.get(key)) for key in (mode, grade)]
+    return " · ".join(part for part in parts if part != "—") or "—"
+
+
+def _recap(record):
+    raw = record.get("endingText")
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    text = raw.strip()
+    if text.startswith(("[", "{")):
+        try:
+            fragments = rows(json.loads(text))
+        except (ValueError, RecursionError):
+            return ""
+        text = "".join(f["content"] for f in fragments if isinstance(f.get("content"), str))
+    return " ".join(text.split())
+
+
+def _stage(record):
+    stage = label(record.get("lastStage"))
+    if stage != "—":
+        return "最后关卡：" + stage
+    recap = _recap(record)
+    return "历程回顾：" + label(recap) if recap else "最后关卡：—"
+
+
 def _heading(record):
     result = {"1": "胜利", "0": "失败"}.get(str(record.get("success")), "未知")
-    mode = label(record.get("mode")) + label(record.get("modeGrade"))
-    return f"{result} · {mode} · {label(record.get('score'))} 分"
+    return f"{result} · {_difficulty(record)} · {label(record.get('score'))} 分"
 
 
 def _lineup(record, key):
@@ -74,10 +101,13 @@ def _detail(record, items, topic_id):
                 f"开始：{beijing_time(record.get('startTs'))} · 结束：{beijing_time(record.get('endTs'))}",
                 f"招募干员次数：{label(record.get('cntRecruitUpgrade'))}",
                 label(obj(record.get("band")).get("name")),
-                label(record.get("endingText") or record.get("lastStage")),
+                "最后关卡：" + label(record.get("lastStage")),
             ],
         )
     ]
+    recap = _recap(record)
+    if recap:
+        sections.append(("历程回顾", [recap]))
     for title, key in [
         ("开局干员", "initChars"),
         ("最终阵容", "lastChars"),
@@ -106,12 +136,8 @@ def _detail(record, items, topic_id):
 
 
 def _career(history, career):
-    def difficulty(source, mode, grade):
-        parts = [label(source.get(key)) for key in (mode, grade)]
-        return " · ".join(part for part in parts if part != "—") or "—"
-
     stats = [
-        ("最高达成难度", difficulty(history, "mode", "modeGrade")),
+        ("最高达成难度", _difficulty(history)),
         ("等级", label(history.get("bpLevel"))),
         ("得分", label(history.get("score"))),
     ]
@@ -120,7 +146,7 @@ def _career(history, career):
     if chars:
         sections.append(("常用干员", [chars]))
     clear = obj(career.get("clearInfo"))
-    mode = difficulty(clear, "difficulty", "grade")
+    mode = _difficulty(clear, "difficulty", "grade")
     if mode != "—":
         sections.append(("通关难度", [mode]))
     endings = clear.get("endings")
@@ -183,7 +209,7 @@ def report(data, query, name, server):
                     [
                         _heading(r),
                         beijing_time(r.get("endTs")),
-                        label(r.get("endingText") or r.get("lastStage")),
+                        _stage(r),
                     ],
                 )
             )

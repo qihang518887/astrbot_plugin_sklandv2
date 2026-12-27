@@ -1316,6 +1316,40 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("参数示例", await ask("当前", action))
         self.bot.api.get_rogue_data.assert_not_awaited()
 
+    async def test_rogue_recap_and_stage(self):
+        record = self.rogue_fixture()["history"]["favourRecords"][0]
+        record.update(
+            modeGrade=0,
+            endingText='[{"content":"穿过","color":"#eeeeee"},'
+            'null,{"content":42},{"content":"迷雾"}]',
+        )
+
+        async def ask(action):
+            return (await replies(self.bot.skland_rogue(event(), "当前", action)))[0]
+
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            listing = await ask("收藏")
+            self.assertIn("最后关卡：关卡", listing)
+            self.assertNotIn("content", listing)
+            detail = await ask("收藏1")
+            for result in (detail, render.await_args.args[0]):
+                self.assertIn("胜利 · 挑战 · 0", result)
+                self.assertIn("最后关卡：关卡", result)
+                self.assertIn("穿过迷雾", result)
+                self.assertNotIn("#eeeeee", result)
+            record.pop("modeGrade")
+            record.pop("success")
+            record["endingText"] = '[{"content":"' + "长" * 90 + '终章"}]'
+            self.assertIn("终章", await ask("收藏1"))
+            record["endingText"] = '[{"content":'
+            text = await ask("收藏1")
+            self.assertIn("未知 · 挑战 · 888 分", text)
+            self.assertNotIn("历程回顾", text)
+            record.update(endingText="旧版回顾", lastStage="")
+            self.assertIn("旧版回顾", await ask("收藏"))
+
     async def test_rogue_preserves_slots_across_pages_and_lists(self):
         history = self.rogue_fixture()["history"]
         history["favourRecords"] = [
@@ -1413,7 +1447,8 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         history.update(mode="挑战", modeGrade=12, score=0, chars=[{"name": "甲"}])
         history["records"][1] = None
         history["favourRecords"][0].update(
-            startTs="1699996400", cntRecruitUpgrade=4, totemList=[{"id": "t1", "count": 2}]
+            startTs="1699996400", cntRecruitUpgrade=4, totemList=[{"id": "t1", "count": 2}],
+            endingText='[{"content":"历程回顾测试"}]',
         )
         for action in ("最近", "收藏1", "生涯"):
             image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]
