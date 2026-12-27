@@ -127,6 +127,7 @@ async def smoke(root: Path):
         assert "登录" in (await command("sklandendcard 页2 1:endfield:66:2:12"))[0]
         assert "筛选示例" in (await command("sklandbox 潜7"))[0]
         assert "登录" in (await command("sklandgarrison 收藏1 1:arknights:55:1:55"))[0]
+        assert "登录" in (await command("sklandgarrison 收藏全部 1:arknights:55:1:55"))[0]
         assert "参数示例" in (await command("sklandgarrison 页0"))[0]
         assert "登录" in (await command("sklandefwar -1 当前 1:endfield:66:2:12"))[0]
         assert "登录" in (await command("sklandsign 1:endfield:66:2:12"))[0]

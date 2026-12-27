@@ -12,6 +12,8 @@ from .accounts import BindingError
 from .cards import Card, label, obj
 from .exception import RequestException
 
+MAX_BATCH_PAGES = 5
+
 
 class Boss(BaseModel):
     isKilled: bool = False
@@ -178,7 +180,7 @@ def section(index, record, resources, detail):
     return head, lines
 
 
-async def load(accounts, path, owner, user, cred, role, query, name):
+async def load(accounts, path, owner, user, cred, role, query, name, *, batch=False):
     raw = await accounts.api.get_garrison_resources(cred)
     versions = obj(raw).get("resources")
     if not isinstance(versions, list) or not versions:
@@ -231,12 +233,21 @@ async def load(accounts, path, owner, user, cred, role, query, name):
         raise BindingError(f"{kind}编号范围：1–{len(records)}")
     elif not query.detail and query.number > pages:
         raise BindingError(f"{kind}共 {pages} 页")
-    else:
-        size = 1 if query.detail else 4
-        start = (query.number - 1) * size
-        if not query.detail:
-            kind += f" {query.number}/{pages}"
+    size = 1 if query.detail else 4
+    last = max(1, min(pages, MAX_BATCH_PAGES)) if batch else query.number
+    cards = []
+    for number in range(query.number, last + 1):
+        start = (number - 1) * size
+        heading = kind if query.detail or not records else f"{kind} {number}/{pages}"
+        content = sections if number == query.number else []
         for i, r in enumerate(records[start : start + size], start + 1):
             table = tables.get((r.activityId or activity, r.versionId), {})
-            sections.append(section(i, r, table, query.detail))
-    return Card(f"卫戍协议 · {kind}", label(name), label(role.channel_name), "", stats, sections)
+            content.append(section(i, r, table, query.detail))
+        if batch and number == last and last < pages:
+            prefix = "收藏" if query.favorites else ""
+            hint = f"/sklandgarrison {prefix}页{last + 1}（临时选角请再附角色码）"
+            content.append(("继续查看", [hint]))
+        cards.append(
+            Card(f"卫戍协议 · {heading}", label(name), label(role.channel_name), "", stats, content)
+        )
+    return cards

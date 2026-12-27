@@ -782,6 +782,52 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         )
         return history
 
+    async def test_garrison_batch_pages(self):
+        history = self.garrison_fixture()
+        api = self.bot.api
+        for action in ("全部", "收藏全部"):
+            denied = await replies(self.bot.skland_garrison(event(group="g"), action))
+            self.assertIn("私聊", denied[0])
+        api.get_garrison_resources.assert_not_awaited()
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            pages = await replies(self.bot.skland_garrison(event(), "全部", "1:arknights:55:1:55"))
+            api.get_garrison_resources.assert_awaited_once()
+            api.get_garrison.assert_awaited_once()
+            self.assertEqual(len(pages), 2)
+            self.assertIn("最近 1/2", pages[0])
+            self.assertIn("本期偏好", pages[0])
+            self.assertNotIn("#5", pages[0])
+            self.assertIn("最近 2/2", pages[1])
+            self.assertIn("#5", pages[1])
+            self.assertNotIn("本期偏好", pages[1])
+            history["favourRecords"] = [
+                dict(history["favourRecords"][0], id=f"f{i}") for i in range(21)
+            ]
+            pages = await replies(self.bot.skland_garrison(event(), "收藏全部"))
+            self.assertEqual(len(pages), 5)
+            self.assertIn("收藏 5/6", pages[-1])
+            self.assertIn("#20", pages[-1])
+            self.assertNotIn("#21", pages[-1])
+            self.assertIn("/sklandgarrison 收藏页6", pages[-1])
+            self.assertIn("本期已归档：5", pages[-1])
+            history["favourRecords"] = []
+            pages = await replies(self.bot.skland_garrison(event(), "收藏全部"))
+            self.assertEqual(len(pages), 1)
+            self.assertIn("暂无收藏战绩", pages[0])
+
+    async def test_garrison_batch_stops_after_unbind(self):
+        self.garrison_fixture()
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            stream = self.bot.skland_garrison(event(), "全部")
+            self.assertIn("最近 1/2", await anext(stream))
+            await replies(self.bot.skland_logout(event(), "1", "确认"))
+            rest = await replies(stream)
+            self.assertEqual(len(rest), 1)
+            self.assertIn("登录", rest[0])
+            render.assert_awaited_once()
+
     async def test_garrison_view_and_archive(self):
         await self.add_second()
         h = self.garrison_fixture()

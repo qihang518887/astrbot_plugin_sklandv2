@@ -63,7 +63,7 @@ HELP = """🎮 森空岛 V2
 /sklandrogue [主题] [生涯/最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
 /sklandbox [筛选条件] [页码] [角色码] · 方舟干员，如 六星,标签:输出+生存 或 未持有,实装
 可组合：精2、潜3-6、近战位、分支:领主、女、种族:萨卡兹、势力:罗德岛、名:阿米娅（逗号分隔）
-/sklandgarrison [最近/页2/编号/收藏/收藏1] [角色码] · 卫戍协议
+/sklandgarrison [最近/页2/编号/收藏/收藏1] [角色码] · 卫戍协议，私聊可用全部/收藏全部（最多5页）
 /sklandchannel [页2/编号/赞/赞页2/赞1] [角色码] · 罗德岛动态（私聊）
 /sklandefwar [赛季] [轮换] [角色码] · 战争回响，-1 查上一赛季
 /sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
@@ -89,7 +89,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.48.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.49.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -452,7 +452,10 @@ class SklandPluginV2(Star):
     @filter.command("sklandgarrison")
     async def skland_garrison(self, event: AstrMessageEvent, action: str = "", choice: str = ""):
         try:
-            query = rogue.Query.parse("", action)
+            batch = action in ("全部", "收藏全部")
+            if batch and (not event.is_private_chat() or event.get_group_id()):
+                raise BindingError("请私聊批量查看卫戍协议，群内可用 /sklandgarrison 页2 逐页查询")
+            query = rogue.Query.parse("", action.removesuffix("全部") if batch else action)
             owner = owner_of(event)
             user, cred, role = await resolve_role(self.accounts, owner, "arknights", choice)
             name = (
@@ -461,8 +464,13 @@ class SklandPluginV2(Star):
                 else user.get("last_username")
             )
             path = StarTools.get_data_dir(PLUGIN_NAME) / "garrison.sqlite3"
-            card = await garrison.load(self.accounts, path, owner, user, cred, role, query, name)
-            yield await self._card_result(event, owner, user, card)
+            cards = await garrison.load(
+                self.accounts, path, owner, user, cred, role, query, name, batch=batch
+            )
+            for index, card in enumerate(cards):
+                if index:
+                    await self.accounts.require(owner, user)
+                yield await self._card_result(event, owner, user, card)
         except SYNC_ERRORS as exc:
             yield event.plain_result(failure("查询卫戍协议", exc))
 
