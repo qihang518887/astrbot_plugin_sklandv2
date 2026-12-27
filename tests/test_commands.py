@@ -754,6 +754,54 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                 data["chars"][1]["charId"] = key
                 self.assertIn("无法可靠判断", await ask())
 
+    async def test_gender_race_and_unknown_filters(self):
+        data = self.roster_fixture()
+        data["chars"] = data["chars"][:4]
+        module = importlib.import_module(self.main.__package__ + ".catalog")
+        entries = {
+            f"char_{i:02}": module.Entry(
+                "甲",
+                6,
+                "近卫",
+                branch="lord",
+                gender=module.gender(sex),
+                races=module.races(race),
+                obtainable=True,
+                base_id=f"char_{i:02}",
+            )
+            for i, (sex, race) in enumerate(
+                [
+                    ("female", "萨卡兹/菲林"),
+                    ("男", "不明"),
+                    ("女士", "不公开"),
+                    ("", ""),
+                    ("女", "萨卡兹"),
+                ]
+            )
+        }
+        data["status"]["charCnt"] = 4
+        catalog = self.bot.resources.catalog
+        catalog.load = AsyncMock(return_value=entries)
+
+        async def ask(term):
+            return (await replies(self.bot.skland_box(event(), term)))[0]
+
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            text = await ask("六星,女,种族：菲林,种族:黎博利")
+            catalog.load.assert_awaited_once_with(branches=True)
+            for value in (text, capture.await_args.args[0]):
+                self.assertIn("干员00", value)
+                self.assertIn("萨卡兹", value)
+                self.assertNotIn("干员01", value)
+            self.assertIn("资料不足，未参与筛选：1", text)
+            self.assertIn("干员01", await ask("男性,未知"))
+            self.assertIn("干员02", await ask("女性,不公开"))
+            self.assertIn("无法判断", await ask("其他"))
+            self.assertIn("当前档案未列出", await ask("未持有,女,种族:萨卡兹"))
+            self.assertIn("筛选示例", await ask("种族:"))
+
     async def test_position_and_branch_filters(self):
         data = self.roster_fixture()
         data["chars"] = data["chars"][:4]

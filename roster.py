@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .accounts import BindingError
 from .cards import Card, label, obj
-from .catalog import POSITIONS, PROFESSIONS
+from .catalog import POSITIONS, PROFESSIONS, gender, races
 from .exception import RequestException
 
 PAGE_SIZE = 16
@@ -68,6 +68,8 @@ class Query:
     professions: set[str] = field(default_factory=set)
     positions: set[str] = field(default_factory=set)
     branches: set[str] = field(default_factory=set)
+    genders: set[str] = field(default_factory=set)
+    races: set[str] = field(default_factory=set)
     name: str = ""
     order: str = ""
     missing: bool = False
@@ -95,6 +97,12 @@ class Query:
                 q.positions.add(term.removesuffix("位") + "位")
             elif re.fullmatch(r"分支[:：][\w-]{1,48}", term):
                 q.branches.add(term[3:].casefold())
+            elif term in ("男", "女", "男性", "女性", "其他"):
+                q.genders.add(gender(term))
+            elif re.fullmatch(r"种族[:：][\w·-]{1,32}", term):
+                q.races.update(races(term[3:]))
+            elif term in ("不明", "未知", "不公开", "未公开"):
+                q.races.update(races(term))
             elif re.fullmatch("精[012]", term):
                 q.phases.add(int(term[-1]))
             elif re.fullmatch("潜[1-6]", term) or term == "满潜":
@@ -113,11 +121,21 @@ class Query:
     @property
     def needs_catalog(self):
         return bool(
-            self.missing or self.stars or self.professions or self.positions or self.branches
+            self.missing
+            or self.stars
+            or self.professions
+            or self.positions
+            or self.branches
+            or self.genders
+            or self.races
         )
 
     @property
     def needs_names(self):
+        return bool(self.genders or self.races) or self.needs_branch_name
+
+    @property
+    def needs_branch_name(self):
         return any(not branch.isascii() for branch in self.branches)
 
     def _candidates(self, chars, status, catalog):
@@ -181,16 +199,24 @@ class Query:
                     continue
                 if self.positions and entry.position and entry.position not in self.positions:
                     continue
+                if self.genders and entry.gender and entry.gender not in self.genders:
+                    continue
+                if self.races and entry.races and self.races.isdisjoint(entry.races):
+                    continue
                 if (
                     self.branches
                     and entry.branch not in self.branches
                     and entry.branch_name not in self.branches
                 ):
-                    if entry.branch and (not self.needs_names or entry.branch_name):
+                    if entry.branch and (not self.needs_branch_name or entry.branch_name):
                         continue
                     unknown += 1
                     continue
-                if self.positions and not entry.position:
+                if (
+                    (self.positions and not entry.position)
+                    or (self.genders and not entry.gender)
+                    or (self.races and not entry.races)
+                ):
                     unknown += 1
                     continue
                 title += f" · {entry.stars}★ {entry.profession}"
@@ -198,6 +224,10 @@ class Query:
                     title += f" · {entry.position}"
                 if self.branches:
                     title += f" · {entry.branch_name or entry.branch}"
+                if self.genders:
+                    title += f" · {entry.gender}"
+                if self.races:
+                    title += " · " + "/".join(sorted(entry.races))
             if op:
                 rank = op.training if self.order == "练度" else (op.gainTime or 0,)
                 detail = op.detail()

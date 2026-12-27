@@ -1,5 +1,6 @@
 """仅提取干员筛选所需的公开字段；不同职业形态保留独立 ID。"""
 
+import re
 from dataclasses import dataclass
 
 POSITIONS = {"MELEE": "近战位", "RANGED": "远程位"}
@@ -26,6 +27,30 @@ class Entry:
     branch_name: str = ""
     obtainable: bool = False
     base_id: str = ""
+    gender: str = ""
+    races: frozenset[str] = frozenset()
+
+
+def gender(value):
+    text = value.strip().casefold()
+    if text in ("男", "男性", "male"):
+        return "男"
+    if text in ("女", "女性", "女士", "female"):
+        return "女"
+    return "其他" if text else ""
+
+
+def races(value):
+    result = set()
+    for item in re.split("[/／、]", value):
+        race = item.strip()
+        if "不公开" in race:
+            race = "未公开"
+        elif race == "不明" or race.startswith("未知"):
+            race = "未知"
+        if race:
+            result.add(race)
+    return frozenset(result)
 
 
 def parse(raw, *, patch=False):
@@ -73,11 +98,12 @@ def parse(raw, *, patch=False):
     return entries
 
 
-def branch_names(rows, entries):
-    """按干员 ID 关联分支；同一分支的不同中文名不能混入快照。"""
+def metadata(rows, entries):
+    """分支名按职业共享，性别与种族只按干员 ID 关联。"""
     if not isinstance(rows, list):
         raise TypeError("分支列表格式异常")
     names = {}
+    profiles = {}
     seen = set()
     for row in rows:
         data = row.get("title", row) if isinstance(row, dict) else None
@@ -89,6 +115,11 @@ def branch_names(rows, entries):
         key = key.strip()
         seen.add(key)
         entry = entries.get(key)
+        sex, race = data.get("gender"), data.get("race")
+        if any(v is not None and not isinstance(v, str) for v in (sex, race)):
+            raise TypeError("干员资料格式异常")
+        if sex or race:
+            profiles[key] = (gender(sex or ""), races(race or ""))
         name = data.get("branch")
         if not entry or not entry.branch or not isinstance(name, str) or not name.strip():
             continue
@@ -97,4 +128,4 @@ def branch_names(rows, entries):
             raise ValueError("分支名称冲突")
     if not names:
         raise ValueError("没有匹配的分支名称")
-    return names
+    return names, profiles

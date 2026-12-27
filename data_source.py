@@ -244,8 +244,12 @@ class _BranchSource(_Source):
                 params={
                     "action": "cargoquery",
                     "format": "json",
-                    "tables": "chara",
-                    "fields": "chara.charId=char_id,chara.subProfession=branch",
+                    "tables": "chara,chara_extra_info",
+                    "fields": (
+                        "chara.charId=char_id,chara.subProfession=branch,"
+                        "chara_extra_info.sex=gender,chara_extra_info.race=race"
+                    ),
+                    "join_on": "chara._pageName=chara_extra_info._pageName",
                     "where": "chara.charIndex>0",
                     "order_by": "chara.charId",
                     "limit": 500,
@@ -274,9 +278,9 @@ class OperatorCatalog:
         self.snapshots = {key: {} for key in self.sources}
         self.branches = _BranchSource(
             CACHE_DIR / "operator_branches.json",
-            lambda rows: catalog.branch_names(rows, self.entries()),
+            lambda rows: catalog.metadata(rows, self.entries()),
         )
-        self.names = {}
+        self.metadata = None
         self.lock = asyncio.Lock()
 
     def entries(self):
@@ -302,22 +306,27 @@ class OperatorCatalog:
                     if force:
                         self.branches.due = 0
                     if force or branches:
-                        self.names = await self.branches.refresh(
-                            client, ["https://prts.wiki/api.php"], self.names
+                        self.metadata = await self.branches.refresh(
+                            client, ["https://prts.wiki/api.php"], self.metadata
                         )
             entries = self.entries()
-            if not branches:
+            if not branches or not self.metadata:
                 return entries
-            return {
-                key: replace(entry, branch_name=self.names.get(entry.branch, ""))
-                for key, entry in entries.items()
-            }
+            names, profiles = self.metadata
+            for key, entry in entries.items():
+                gender, races = profiles.get(key, ("", frozenset()))
+                entries[key] = replace(
+                    entry, branch_name=names.get(entry.branch, ""), gender=gender, races=races
+                )
+            return entries
 
     def report(self):
         return [
             f"{title}：{self.sources[key].status}（{len(self.snapshots[key])} 条）"
             for key, title in zip(self.sources, ("干员主表", "职业形态补表"), strict=True)
-        ] + [f"分支中文名：{self.branches.status}（{len(self.names)} 条）"]
+        ] + [
+            f"分支中文名：{self.branches.status}（{len(self.metadata[0]) if self.metadata else 0} 条）"
+        ]
 
 
 class ResourceUpdater:

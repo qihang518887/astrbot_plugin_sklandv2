@@ -75,12 +75,25 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         async def respond(req):
             if req.url.host != "prts.wiki":
                 return await self.get(req)
+            self.assertEqual(
+                req.url.params["join_on"], "chara._pageName=chara_extra_info._pageName"
+            )
+            self.assertIn("chara_extra_info.race=race", req.url.params["fields"])
             offset = int(req.url.params["offset"])
             offsets.append(offset)
             rows = (
                 [{"title": {"char_id": f"char_other{i}", "branch": "其他"}} for i in range(500)]
                 if not offset
-                else [{"title": {"char_id": "char_1", "branch": "领主"}}]
+                else [
+                    {
+                        "title": {
+                            "char_id": "char_1",
+                            "branch": "领主",
+                            "gender": "女性",
+                            "race": "菲林／萨卡兹、菲林",
+                        }
+                    }
+                ]
             )
             return httpx.Response(200, json={"cargoquery": rows})
 
@@ -90,6 +103,9 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             result = await catalog.load(branches=True)
         self.assertEqual(offsets, [0, 500])
         self.assertEqual(result["char_2"].branch_name, "领主")
+        self.assertEqual(result["char_1"].gender, "女")
+        self.assertEqual(result["char_1"].races, {"菲林", "萨卡兹"})
+        self.assertFalse(result["char_2"].gender or result["char_2"].races)
         path = catalog.branches.path
         previous = path.read_bytes()
         bad = [{"char_id": "char_1", "branch": "领主"}, {"char_id": "char_2", "branch": "其他"}]
@@ -99,6 +115,10 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(path.read_bytes(), previous)
         self.responses.clear()
         self.assertEqual(await ds.OperatorCatalog().load(branches=True), result)
+        legacy = catalog.branches._decode(ds.json.dumps(bad[:1]).encode())
+        self.assertEqual(legacy, ({"lord": "领主"}, {}))
+        with self.assertRaises(TypeError):
+            catalog.branches._decode(ds.json.dumps([dict(bad[0], race=[])]).encode())
 
     async def test_operator_catalog_cache_and_forms(self):
         updater = ds.ResourceUpdater(ds.GachaTableData())
