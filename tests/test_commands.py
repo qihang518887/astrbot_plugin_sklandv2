@@ -547,6 +547,41 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([c.kwargs["season_id"] for c in api.await_args_list], [None, "19"])
             render.assert_not_awaited()
 
+    async def test_efwar_ambiguous_periods_require_explicit_id(self):
+        data = self.war_fixture()
+        active, old = data.seasons
+        duplicate = old.model_copy(update={"id": "81"})
+        api = self.bot.api.get_war_echoes
+        with (
+            patch(self.views.__package__ + ".war.time", return_value=600),
+            patch.object(self.main.renderer, "render_html", AsyncMock()) as render,
+        ):
+            for seasons in ([active, old, duplicate], [duplicate, old, active]):
+                data.seasons = seasons
+                self.assertIs(data.select_season(now=600), active)
+                self.assertIs(data.select_season(19), old)
+                api.reset_mock()
+                result = await replies(
+                    self.bot.skland_efwar(event(), "-1", "", "1:endfield:66:2:12")
+                )
+                self.assertIn("请指定赛季 ID：19、81", result[0])
+                api.assert_awaited_once()
+            render.assert_not_awaited()
+        data.seasons = [old, active, active.model_copy(update={"id": "82"})]
+        with self.assertRaisesRegex(ValueError, "请指定赛季 ID"):
+            data.select_season(-2, now=600)
+        week = old.weeks[0]
+        week.startTs = ""
+        self.assertIs(old.select_week(), week)
+        old.weeks.append(week.model_copy(update={"id": "18", "startTs": "NaN"}))
+        with self.assertRaisesRegex(ValueError, "请指定轮换 ID"):
+            old.select_week()
+        self.assertIs(old.select_week(7), week)
+        old.weeks.pop()
+        week.id = " "
+        with self.assertRaisesRegex(ValueError, "轮换 ID 缺失"):
+            old.select_week()
+
     async def test_efwar_ambiguous_ids(self):
         data = self.war_fixture()
         old = data.seasons[1]

@@ -65,6 +65,14 @@ def _select_period(items, kind, target, now, offset=0):
         if index + offset < 0:
             raise ValueError(f"当前赛季最多可回溯 {index} 个赛季")
         selected = ordered[index + offset]
+        # 同起点的基准或目标不能依赖响应顺序；无关的历史并列不影响当前查询。
+        for start in {_timestamp(ordered[index].startTs), _timestamp(selected.startTs)}:
+            ids = {item.id for item in ordered if _timestamp(item.startTs) == start}
+            if len(ids) > 1:
+                options = "、".join(sorted(i for i in ids if i.strip()))
+                raise ValueError(f"战争回响{kind}开始时间无法区分，请指定{kind} ID：{options}")
+    if not selected.id.strip():
+        raise ValueError(f"战争回响{kind} ID 缺失，无法确定战绩")
     if sum(item.id == selected.id for item in items) > 1:
         raise ValueError(f"战争回响{kind} ID 重复，无法确定战绩")
     return selected
