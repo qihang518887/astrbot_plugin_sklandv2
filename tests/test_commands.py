@@ -696,6 +696,63 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         data["charInfoMap"] = {f"char_{i:02}": {"name": f"干员{i:02}"} for i in range(16)}
         return data
 
+    async def test_position_and_branch_filters(self):
+        data = self.roster_fixture()
+        data["chars"] = data["chars"][:4]
+        catalog = self.bot.resources.catalog
+        catalog.load = AsyncMock(
+            return_value={
+                "char_00": NS(
+                    name="甲",
+                    stars=6,
+                    profession="近卫",
+                    position="近战位",
+                    branch="lord",
+                    branch_name="领主",
+                ),
+                "char_01": NS(
+                    name="乙",
+                    stars=6,
+                    profession="术师",
+                    position="远程位",
+                    branch="caster",
+                    branch_name="",
+                ),
+                "char_02": NS(
+                    name="丙",
+                    stars=5,
+                    profession="近卫",
+                    position="",
+                    branch="lord",
+                    branch_name="领主",
+                ),
+                "char_03": NS(
+                    name="丁",
+                    stars=6,
+                    profession="近卫",
+                    position="近战位",
+                    branch="",
+                    branch_name="",
+                ),
+            }
+        )
+
+        async def ask(term):
+            return (await replies(self.bot.skland_box(event(), term)))[0]
+
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = await ask("六星,近战,分支:领主")
+            catalog.load.assert_awaited_with(branches=True)
+            self.assertIn("干员00 · 6★ 近卫 · 近战位 · 领主", text)
+            self.assertIn("资料不足，未参与筛选：1", text)
+            self.assertNotIn("干员01", text)
+            text = await ask("远程位,分支：CASTER")
+            catalog.load.assert_awaited_with(branches=False)
+            self.assertIn("干员01", text)
+            self.assertNotIn("资料不足", text)
+            self.assertIn("无法判断", await ask("远程,分支:领主"))
+            self.assertIn("筛选示例", await ask("分支:"))
+
     async def test_roster_catalog_filter(self):
         self.roster_fixture()
         parse = self.main.roster.Query.parse

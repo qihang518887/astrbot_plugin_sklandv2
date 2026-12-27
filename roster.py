@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .accounts import BindingError
 from .cards import Card, label, obj
-from .catalog import PROFESSIONS
+from .catalog import POSITIONS, PROFESSIONS
 from .exception import RequestException
 
 PAGE_SIZE = 16
@@ -66,6 +66,8 @@ class Query:
     potentials: set[int] = field(default_factory=set)
     stars: set[int] = field(default_factory=set)
     professions: set[str] = field(default_factory=set)
+    positions: set[str] = field(default_factory=set)
+    branches: set[str] = field(default_factory=set)
     name: str = ""
     order: str = ""
 
@@ -85,6 +87,10 @@ class Query:
                 q.stars.update(range(low, high + 1))
             elif term in PROFESSIONS.values():
                 q.professions.add(term)
+            elif term.removesuffix("位") + "位" in POSITIONS.values():
+                q.positions.add(term.removesuffix("位") + "位")
+            elif re.fullmatch(r"分支[:：][\w-]{1,48}", term):
+                q.branches.add(term[3:].casefold())
             elif re.fullmatch("精[012]", term):
                 q.phases.add(int(term[-1]))
             elif re.fullmatch("潜[1-6]", term) or term == "满潜":
@@ -100,7 +106,11 @@ class Query:
 
     @property
     def needs_catalog(self):
-        return bool(self.stars or self.professions)
+        return bool(self.stars or self.professions or self.positions or self.branches)
+
+    @property
+    def needs_names(self):
+        return any(not branch.isascii() for branch in self.branches)
 
     def report(self, data, binding, name, catalog=None):
         status = obj(obj(data).get("status"))
@@ -136,7 +146,25 @@ class Query:
                     continue
                 if self.professions and entry.profession not in self.professions:
                     continue
+                if self.positions and entry.position and entry.position not in self.positions:
+                    continue
+                if (
+                    self.branches
+                    and entry.branch not in self.branches
+                    and entry.branch_name not in self.branches
+                ):
+                    if entry.branch and (not self.needs_names or entry.branch_name):
+                        continue
+                    unknown += 1
+                    continue
+                if self.positions and not entry.position:
+                    unknown += 1
+                    continue
                 title += f" · {entry.stars}★ {entry.profession}"
+                if self.positions:
+                    title += f" · {entry.position}"
+                if self.branches:
+                    title += f" · {entry.branch_name or entry.branch}"
             rank = op.training if self.order == "练度" else (op.gainTime or 0,)
             matches.append((rank, op, title))
         if not matches:

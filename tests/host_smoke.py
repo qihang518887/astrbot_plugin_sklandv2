@@ -106,6 +106,7 @@ async def smoke(root: Path):
         assert "可选主题" in (await command("sklandrogue 未知"))[0]
         assert "登录" in (await command("sklandbox 精2,满潜 1 1:arknights:55:1:55"))[0]
         assert "登录" in (await command("sklandbox 五-六星,近卫,先锋 1"))[0]
+        assert "登录" in (await command("sklandbox 近战位,分支:领主 1"))[0]
         assert "从低到高" in (await command("sklandbox 六-四星"))[0]
         assert "仅管理员" in (await command("sklandresources box"))[0]
         assert "筛选示例" in (await command("sklandbox 潜7"))[0]

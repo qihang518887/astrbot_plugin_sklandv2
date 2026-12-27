@@ -34,7 +34,8 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
                 github_sources=lambda xs: xs[-1:],
             )
         )
-        client = httpx.AsyncClient
+        self.client = httpx.AsyncClient
+        client = self.client
         self.enterContext(
             patch.object(
                 httpx,
@@ -54,6 +55,51 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             raise httpx.ConnectError("offline")
         return httpx.Response(200, json=self.responses[url])
 
+    async def test_branch_names_paging_conflicts_and_restart(self):
+        base = self.rules.rsplit("/", 1)[0]
+        entry = {
+            "name": "甲",
+            "rarity": 5,
+            "profession": "WARRIOR",
+            "position": "MELEE",
+            "subProfessionId": "Lord",
+        }
+        self.responses[base + "/character_table.json"] = {"char_1": entry, "char_2": entry}
+        catalog = ds.OperatorCatalog()
+        entries = await catalog.load()
+        self.assertEqual(entries["char_1"].position, "近战位")
+        self.assertEqual(entries["char_1"].branch, "lord")
+        self.assertEqual(len(self.calls), 2)
+        offsets = []
+
+        async def respond(req):
+            if req.url.host != "prts.wiki":
+                return await self.get(req)
+            offset = int(req.url.params["offset"])
+            offsets.append(offset)
+            rows = (
+                [{"title": {"char_id": f"char_other{i}", "branch": "其他"}} for i in range(500)]
+                if not offset
+                else [{"title": {"char_id": "char_1", "branch": "领主"}}]
+            )
+            return httpx.Response(200, json={"cargoquery": rows})
+
+        with patch.object(
+            ds, "_client", side_effect=lambda: self.client(transport=httpx.MockTransport(respond))
+        ):
+            result = await catalog.load(branches=True)
+        self.assertEqual(offsets, [0, 500])
+        self.assertEqual(result["char_2"].branch_name, "领主")
+        path = catalog.branches.path
+        previous = path.read_bytes()
+        bad = [{"char_id": "char_1", "branch": "领主"}, {"char_id": "char_2", "branch": "其他"}]
+        with patch.object(catalog.branches, "_download", return_value=ds.json.dumps(bad).encode()):
+            await catalog.load(force=True)
+        self.assertIn("沿用缓存", catalog.branches.status)
+        self.assertEqual(path.read_bytes(), previous)
+        self.responses.clear()
+        self.assertEqual(await ds.OperatorCatalog().load(branches=True), result)
+
     async def test_operator_catalog_cache_and_forms(self):
         updater = ds.ResourceUpdater(ds.GachaTableData())
         base = self.rules.rsplit("/", 1)[0]
@@ -72,7 +118,9 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         report = await updater.update("box")
         self.assertEqual(report.count("已更新并缓存"), 2)
         entries = await updater.catalog.load()
-        self.assertEqual(self.calls, [main, patch_url])
+        self.assertEqual(self.calls[:2], [main, patch_url])
+        self.assertTrue(self.calls[2].startswith("https://prts.wiki/api.php?"))
+        self.assertEqual(len(self.calls), 3)
         self.assertEqual(set(entries), {"char_002", "char_1001"})
         self.assertEqual(entries["char_002"].profession, "术师")
         self.assertEqual(entries["char_1001"].profession, "近卫")

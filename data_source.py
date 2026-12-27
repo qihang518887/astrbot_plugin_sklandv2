@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
@@ -121,14 +122,18 @@ class _Source:
     def _decode(self, content):
         return self.parse(json.loads(content))
 
+    async def _download(self, client, url):
+        response = await client.get(url)
+        response.raise_for_status()
+        return response.content
+
     async def refresh(self, client, urls, current):
         if monotonic() < self.due:
             return current
         for url in urls if client is not None else ():
             try:
-                response = await client.get(url)
-                response.raise_for_status()
-                snapshot = await asyncio.to_thread(self._decode, response.content)
+                content = await self._download(client, url)
+                snapshot = await asyncio.to_thread(self._decode, content)
             except (
                 httpx.HTTPError,
                 httpx.InvalidURL,
@@ -140,7 +145,7 @@ class _Source:
                 logger.debug("%s 下载或校验失败：%s", self.path.name, type(exc).__name__)
                 continue
             try:
-                await asyncio.to_thread(_publish, self.path, response.content)
+                await asyncio.to_thread(_publish, self.path, content)
             except OSError as exc:
                 self.status = "已更新，仅内存可用（缓存写入失败）"
                 logger.warning("%s 缓存写入失败：%s", self.path.name, type(exc).__name__)
@@ -230,6 +235,34 @@ class EfGachaPoolTableData:
 ef_gacha_pool_data = EfGachaPoolTableData()
 
 
+class _BranchSource(_Source):
+    async def _download(self, client, url):
+        rows = []
+        for offset in range(0, 5000, 500):
+            response = await client.get(
+                url,
+                params={
+                    "action": "cargoquery",
+                    "format": "json",
+                    "tables": "chara",
+                    "fields": "chara.charId=char_id,chara.subProfession=branch",
+                    "where": "chara.charIndex>0",
+                    "order_by": "chara.charId",
+                    "limit": 500,
+                    "offset": offset,
+                },
+            )
+            response.raise_for_status()
+            raw = response.json()
+            page = raw.get("cargoquery") if isinstance(raw, dict) else None
+            if not isinstance(page, list) or len(page) > 500:
+                raise ValueError("分支分页异常")
+            rows.extend(page)
+            if len(page) < 500:
+                return json.dumps(rows, ensure_ascii=False).encode()
+        raise ValueError("分支分页超过上限")
+
+
 class OperatorCatalog:
     def __init__(self):
         self.sources = {
@@ -239,11 +272,23 @@ class OperatorCatalog:
             ),
         }
         self.snapshots = {key: {} for key in self.sources}
+        self.branches = _BranchSource(
+            CACHE_DIR / "operator_branches.json",
+            lambda rows: catalog.branch_names(rows, self.entries()),
+        )
+        self.names = {}
         self.lock = asyncio.Lock()
 
-    async def load(self, force=False):
+    def entries(self):
+        return {key: entry for table in self.snapshots.values() for key, entry in table.items()}
+
+    async def load(self, force=False, *, branches=False):
         async with self.lock:
-            if force or any(monotonic() >= src.due for src in self.sources.values()):
+            if (
+                force
+                or (branches and monotonic() >= self.branches.due)
+                or any(monotonic() >= src.due for src in self.sources.values())
+            ):
                 async with _client() as client:
                     for key, source in self.sources.items():
                         if force:
@@ -254,13 +299,25 @@ class OperatorCatalog:
                         self.snapshots[key] = await source.refresh(
                             client, github_sources(urls), self.snapshots[key]
                         )
-            return {key: entry for table in self.snapshots.values() for key, entry in table.items()}
+                    if force:
+                        self.branches.due = 0
+                    if force or branches:
+                        self.names = await self.branches.refresh(
+                            client, ["https://prts.wiki/api.php"], self.names
+                        )
+            entries = self.entries()
+            if not branches:
+                return entries
+            return {
+                key: replace(entry, branch_name=self.names.get(entry.branch, ""))
+                for key, entry in entries.items()
+            }
 
     def report(self):
         return [
             f"{title}：{self.sources[key].status}（{len(self.snapshots[key])} 条）"
             for key, title in zip(self.sources, ("干员主表", "职业形态补表"), strict=True)
-        ]
+        ] + [f"分支中文名：{self.branches.status}（{len(self.names)} 条）"]
 
 
 class ResourceUpdater:

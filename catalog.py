@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+POSITIONS = {"MELEE": "近战位", "RANGED": "远程位"}
+
 PROFESSIONS = {
     "PIONEER": "先锋",
     "WARRIOR": "近卫",
@@ -19,6 +21,9 @@ class Entry:
     name: str
     stars: int
     profession: str
+    position: str = ""
+    branch: str = ""
+    branch_name: str = ""
 
 
 def parse(raw, *, patch=False):
@@ -39,9 +44,42 @@ def parse(raw, *, patch=False):
         if type(rarity) is not int or rarity not in range(6) or not profession:
             continue
         name = item.get("name")
+        branch = item.get("subProfessionId")
+        position = item.get("position")
         entries[key] = Entry(
-            name if isinstance(name, str) and name else key, rarity + 1, profession
+            name if isinstance(name, str) and name else key,
+            rarity + 1,
+            profession,
+            POSITIONS.get(position, "") if isinstance(position, str) else "",
+            branch.strip().casefold() if isinstance(branch, str) else "",
         )
     if not entries:
         raise ValueError("没有可用的干员目录条目")
     return entries
+
+
+def branch_names(rows, entries):
+    """按干员 ID 关联分支；同一分支的不同中文名不能混入快照。"""
+    if not isinstance(rows, list):
+        raise TypeError("分支列表格式异常")
+    names = {}
+    seen = set()
+    for row in rows:
+        data = row.get("title", row) if isinstance(row, dict) else None
+        if not isinstance(data, dict):
+            raise TypeError("分支条目格式异常")
+        key = data.get("char_id")
+        if not isinstance(key, str) or not key.strip() or key.strip() in seen:
+            raise ValueError("分支条目缺少标识或重复")
+        key = key.strip()
+        seen.add(key)
+        entry = entries.get(key)
+        name = data.get("branch")
+        if not entry or not entry.branch or not isinstance(name, str) or not name.strip():
+            continue
+        name = name.strip()
+        if names.setdefault(entry.branch, name) != name:
+            raise ValueError("分支名称冲突")
+    if not names:
+        raise ValueError("没有匹配的分支名称")
+    return names
