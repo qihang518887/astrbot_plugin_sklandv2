@@ -71,6 +71,7 @@ class Query:
     genders: set[str] = field(default_factory=set)
     races: set[str] = field(default_factory=set)
     factions: set[str] = field(default_factory=set)
+    tag_groups: set[frozenset[str]] = field(default_factory=set)
     name: str = ""
     order: str = ""
     missing: bool = False
@@ -106,6 +107,11 @@ class Query:
                 q.races.update(races(term))
             elif re.fullmatch(r"势力[:：][\w·-]{1,48}", term):
                 q.factions.add(term[3:].casefold())
+            elif term.startswith(("标签:", "标签：")):
+                tags = term[3:].split("+")
+                if not all(re.fullmatch(r"[\w-]{1,32}", tag) for tag in tags):
+                    raise BindingError("标签示例：/sklandbox 标签:输出+生存 或 标签:输出,标签:治疗")
+                q.tag_groups.add(frozenset(tags))
             elif re.fullmatch("精[012]", term):
                 q.phases.add(int(term[-1]))
             elif re.fullmatch("潜[1-6]", term) or term == "满潜":
@@ -136,6 +142,7 @@ class Query:
             or self.genders
             or self.races
             or self.factions
+            or self.tag_groups
         )
 
     @property
@@ -211,6 +218,12 @@ class Query:
                     continue
                 if self.races and entry.races and self.races.isdisjoint(entry.races):
                     continue
+                if (
+                    self.tag_groups
+                    and entry.tags is not None
+                    and not any(group <= entry.tags for group in self.tag_groups)
+                ):
+                    continue
                 if self.factions:
                     powers = entry.power_ids + entry.power_names
                     if not any(value.casefold() in self.factions for value in powers):
@@ -232,6 +245,7 @@ class Query:
                     (self.positions and not entry.position)
                     or (self.genders and not entry.gender)
                     or (self.races and not entry.races)
+                    or (self.tag_groups and entry.tags is None)
                 ):
                     unknown += 1
                     continue
@@ -244,6 +258,8 @@ class Query:
                     title += f" · {entry.gender}"
                 if self.races:
                     title += " · " + "/".join(sorted(entry.races))
+                if self.tag_groups:
+                    title += " · " + "/".join(sorted(entry.tags))
                 if self.factions:
                     names = entry.power_names or entry.power_ids
                     title += " · " + "/".join(

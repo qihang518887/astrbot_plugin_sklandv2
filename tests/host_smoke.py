@@ -110,6 +110,8 @@ async def smoke(root: Path):
         assert "登录" in (await command("sklandbox 女,种族:萨卡兹 1"))[0]
         assert "登录" in (await command("sklandbox 未持有,势力:罗德岛 1"))[0]
         assert "登录" in (await command("sklandbox 未持有,实装 1"))[0]
+        assert "登录" in (await command("sklandbox 近战位,标签:输出+生存 1"))[0]
+        assert "标签示例" in (await command("sklandbox 标签:输出+"))[0]
         assert "筛选示例" in (await command("sklandbox 种族:"))[0]
         assert "登录" in (await command("sklandbox 未持有,六星 1"))[0]
         assert "不能" in (await command("sklandbox 未持有,精2"))[0]

@@ -804,6 +804,58 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("当前档案未列出", await ask("未持有,女,种族:萨卡兹"))
             self.assertIn("筛选示例", await ask("种族:"))
 
+    async def test_tag_groups_forms_unknown_and_unowned(self):
+        data = self.roster_fixture()
+        data["chars"] = data["chars"][:6]
+        data["status"]["charCnt"] = 6
+        module = importlib.import_module(self.main.__package__ + ".catalog")
+        item = {
+            "name": "甲",
+            "rarity": 5,
+            "profession": "WARRIOR",
+            "position": "MELEE",
+            "isNotObtainable": False,
+        }
+        entries = module.parse(
+            {
+                f"char_{i:02}": dict(item, tagList=tags)
+                for i, tags in enumerate(
+                    [["输出", "生存 ", "输出"], ["输出"], None, [], "输出", ["生存"], ["治疗"]]
+                )
+            }
+        )
+        entries.update(
+            module.parse(
+                {
+                    "infos": {"char_00": {"tmplIds": ["char_05"]}},
+                    "patchChars": {"char_05": dict(item, tagList=["治疗"], position="RANGED")},
+                },
+                patch=True,
+            )
+        )
+        catalog = self.bot.resources.catalog
+        catalog.load = AsyncMock(return_value=entries)
+
+        async def ask(term):
+            return (await replies(self.bot.skland_box(event(), term)))[0]
+
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            text = await ask("近战,标签：输出+生存,标签:治疗")
+            self.assertFalse(any(catalog.load.await_args.kwargs.values()))
+            for content in (text, capture.await_args.args[0]):
+                self.assertIn("干员00", content)
+                self.assertIn("生存/输出", content)
+                self.assertNotIn("干员01", content)
+                self.assertNotIn("干员05", content)
+            self.assertIn("资料不足，未参与筛选：2", text)
+            text = await ask("标签:输出,标签:治疗")
+            self.assertIn("干员01", text)
+            self.assertIn("干员05", text)
+            self.assertIn("当前档案未列出", await ask("未持有,标签:治疗"))
+            self.assertIn("标签示例", await ask("标签:输出++治疗"))
+
     async def test_release_order_owned_missing_and_unknown(self):
         data = self.roster_fixture()
         data["status"]["charCnt"] = len(data["chars"])

@@ -33,6 +33,7 @@ class Entry:
     power_names: tuple[str, ...] = ()
     release: int = -1
     aliases: tuple[tuple[str, str], ...] = ()
+    tags: frozenset[str] | None = None
 
 
 def release_order(entries, profiles):
@@ -154,6 +155,10 @@ def parse(raw, *, patch=False):
         name = item.get("name")
         branch = item.get("subProfessionId")
         position = item.get("position")
+        raw_tags = item.get("tagList")
+        tags = None
+        if isinstance(raw_tags, list) and all(isinstance(t, str) and t.strip() for t in raw_tags):
+            tags = frozenset(t.strip() for t in raw_tags)
         power = item.get("mainPower") or item
         ids = []
         if isinstance(power, dict):
@@ -170,6 +175,7 @@ def parse(raw, *, patch=False):
             obtainable=not patch and item.get("isNotObtainable") is False,
             base_id=bases.get(key, "") if patch else key,
             power_ids=tuple(dict.fromkeys(ids)),
+            tags=tags,
             aliases=tuple(
                 (field, value)
                 for field in ("potentialItemId", "displayNumber")
