@@ -18,6 +18,33 @@ class GachaSync:
     def __init__(self, api: SklandAPI, data_dir: Path):
         self.api = api
         self.path = data_dir / "gacha.sqlite3"
+        self._ef_slots = asyncio.Semaphore(3)
+
+    async def _fetch_endfield(self, role_token, server):
+        # 多个用户共享分类名额；失败信号仅影响当前角色的排队请求。
+        failed = False
+
+        async def fetch_pool(pool):
+            nonlocal failed
+            async with self._ef_slots:
+                if failed:
+                    return []
+                try:
+                    return await self.api.get_all_ef_gacha_records(role_token, server, pool)
+                except (Exception, asyncio.CancelledError):
+                    failed = True
+                    raise
+
+        tasks = [asyncio.create_task(fetch_pool(pool)) for pool in EF_POOLS]
+        try:
+            groups = await asyncio.gather(*tasks)
+        finally:
+            # gather 遇到首个异常时不会自动取消其他分类。
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return [record for group in groups for record in group]
 
     async def fetch(
         self,
@@ -54,11 +81,7 @@ class GachaSync:
             elif binding.app_code == "endfield":
                 for character in characters([binding]):
                     server = character.channel_master_id
-                    records = []
-                    for pool in EF_POOLS:
-                        records.extend(
-                            await self.api.get_all_ef_gacha_records(role_token, server, pool)
-                        )
+                    records = await self._fetch_endfield(role_token, server)
                     batches.append((character, records))
         return batches
 

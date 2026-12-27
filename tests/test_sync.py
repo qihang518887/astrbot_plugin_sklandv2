@@ -1,5 +1,6 @@
 """离线验证真实分页、角色身份与 SQLite 事务，不加载 AstrBot 插件入口。"""
 
+import asyncio
 import logging
 import sys
 import tempfile
@@ -15,7 +16,7 @@ package = ModuleType("_sync_plugin")
 package.__path__ = [str(Path(__file__).resolve().parents[1])]
 sys.modules[package.__name__] = package
 from _sync_plugin.exception import ClientConfigError, RequestException
-from _sync_plugin.gacha_sync import GachaSync
+from _sync_plugin.gacha_sync import EF_POOLS, GachaSync
 from _sync_plugin.skland_api import Credential, SklandAPI, UserBinding
 
 
@@ -95,6 +96,73 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.api._request = AsyncMock(side_effect=[page(pull(0), more=True)] * 2)
         with self.assertRaises(RequestException):
             await self.api.get_all_gacha_records("1", "x", "x", "x", "1")
+
+    async def test_ef_shared_limit_and_stable_order(self):
+        self.api.get_grant_code = self.api.get_role_token = AsyncMock(return_value="x")
+        full, release = asyncio.Event(), asyncio.Event()
+        active = peak = 0
+        finished = []
+
+        async def fetch(token, server, pool):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            if active == 3:
+                full.set()
+            await release.wait()
+            if pool == "Standard":
+                await asyncio.sleep(0)
+            finished.append(pool)
+            active -= 1
+            return [{"pool": pool, "server": server}]
+
+        self.api.get_all_ef_gacha_records = fetch
+        requests = [
+            asyncio.create_task(self.sync.fetch("x", bindings=[replace(self.ef, roles=[role])]))
+            for role in self.ef.roles
+        ]
+        try:
+            await asyncio.wait_for(full.wait(), 2)
+        finally:
+            release.set()
+            results = await asyncio.wait_for(asyncio.gather(*requests), 2)
+        self.assertEqual(peak, 3)
+        self.assertNotEqual(finished[0], "Standard")
+        for server, [(binding, rows)] in zip(("1", "2"), results):
+            self.assertEqual(binding.channel_master_id, server)
+            self.assertEqual(rows, [{"pool": pool, "server": server} for pool in EF_POOLS])
+
+    async def test_ef_failure_and_parent_cancel_drain_siblings(self):
+        self.api.get_grant_code = self.api.get_role_token = AsyncMock(return_value="x")
+
+        async def check(cancel):
+            full = asyncio.Event()
+            started, stopped = [], []
+
+            async def fetch(token, server, pool):
+                started.append(pool)
+                try:
+                    if len(started) == 3:
+                        full.set()
+                        if not cancel:
+                            raise RequestException("offline")
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.append(pool)
+
+            self.api.get_all_ef_gacha_records = fetch
+            task = asyncio.create_task(self.sync.fetch("x", bindings=[self.ef]))
+            await asyncio.wait_for(full.wait(), 2)
+            if cancel:
+                task.cancel()
+            with self.assertRaises(asyncio.CancelledError if cancel else RequestException):
+                await asyncio.wait_for(task, 2)
+            self.assertEqual(started, list(EF_POOLS[:3]))
+            self.assertCountEqual(stopped, started)
+            self.assertFalse(self.sync.path.exists())
+
+        await check(cancel=False)
+        await check(cancel=True)
 
     async def test_ef_gift_only_page_and_six_categories_per_server(self):
         self.api.get_grant_code = self.api.get_role_token = AsyncMock(return_value="x")
