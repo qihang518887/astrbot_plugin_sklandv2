@@ -88,7 +88,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.21.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.22.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -438,6 +438,7 @@ class SklandPluginV2(Star):
                 catalog = await self.resources.catalog.load(
                     branches=query.needs_branch_name, gender=bool(query.genders),
                     race=bool(query.races), factions=query.needs_faction_name,
+                    release=query.order == "实装",
                 )
             name = (
                 role.nickname

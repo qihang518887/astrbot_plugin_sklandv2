@@ -31,6 +31,26 @@ class Entry:
     races: frozenset[str] = frozenset()
     power_ids: tuple[str, ...] = ()
     power_names: tuple[str, ...] = ()
+    release: int = -1
+    aliases: tuple[tuple[str, str], ...] = ()
+
+
+def release_order(entries, profiles):
+    order = {key: index for index, key in enumerate(profiles)}
+    bases = {}
+    for key, entry in entries.items():
+        if key != entry.base_id or key not in order:
+            continue
+        for alias in entry.aliases:
+            if bases.setdefault(alias, key) != key:
+                bases[alias] = None
+    for key, entry in entries.items():
+        if key == entry.base_id:
+            continue
+        base = entry.base_id or next((bases[a] for a in entry.aliases if bases.get(a)), None)
+        if base in order:
+            order[key] = order[base]
+    return order
 
 
 def power_names(raw):
@@ -96,9 +116,9 @@ def handbook(raw):
                         fields.setdefault(field, value.strip())
             if len(fields) == 2:
                 break
-        if fields:
-            profiles[key] = (gender(fields.get("性别", "")), races(fields.get("种族", "")))
-    if not profiles:
+        # 没有性别、种族标签的条目仍参与实装顺序。
+        profiles[key] = (gender(fields.get("性别", "")), races(fields.get("种族", "")))
+    if not any(sex or groups for sex, groups in profiles.values()):
         raise ValueError("没有可用的干员档案")
     return profiles
 
@@ -150,6 +170,11 @@ def parse(raw, *, patch=False):
             obtainable=not patch and item.get("isNotObtainable") is False,
             base_id=bases.get(key, "") if patch else key,
             power_ids=tuple(dict.fromkeys(ids)),
+            aliases=tuple(
+                (field, value)
+                for field in ("potentialItemId", "displayNumber")
+                if isinstance(value := item.get(field), str) and value
+            ),
         )
     if not entries:
         raise ValueError("没有可用的干员目录条目")

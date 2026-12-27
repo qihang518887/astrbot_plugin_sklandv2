@@ -112,17 +112,21 @@ class Query:
                 q.potentials.add(6 if term == "满潜" else int(term[-1]))
             elif term.startswith("名:") and term[2:] and not q.name:
                 q.name = term[2:].casefold()
-            elif term in ("获取", "练度") and not q.order:
+            elif term in ("获取", "练度", "实装") and not q.order:
                 q.order = term
             else:
                 raise BindingError("筛选示例：/sklandbox 精2,满潜,获取 1 或 /sklandbox 名:阿米娅")
-        if q.missing and (q.order or q.phases or q.potentials):
+        if q.missing and (q.order in ("获取", "练度") or q.phases or q.potentials):
             raise BindingError("未持有不能按练度、获取时间、精英阶段或潜能筛选排序")
         q.order = q.order or "练度"
         return q
 
     @property
     def needs_catalog(self):
+        return self.order == "实装" or self.filters_catalog
+
+    @property
+    def filters_catalog(self):
         return bool(
             self.missing
             or self.stars
@@ -189,7 +193,7 @@ class Query:
                 continue
             if op and self.potentials and op.potentialRank + 1 not in self.potentials:
                 continue
-            if self.needs_catalog and not entry:
+            if self.filters_catalog and not entry:
                 if obj(info.get(key)).get("name") and self.name not in title.casefold():
                     continue
                 unknown += 1
@@ -245,7 +249,12 @@ class Query:
                     title += " · " + "/".join(
                         name or pid for name, pid in zip(names, entry.power_ids, strict=True)
                     )
-            if op:
+            if self.order == "实装":
+                rank = (entry.release if entry else -1,)
+                detail = op.detail() if op else "当前档案未列出"
+                if rank[0] < 0:
+                    detail += " · 实装顺序未知"
+            elif op:
                 rank = op.training if self.order == "练度" else (op.gainTime or 0,)
                 detail = op.detail()
             else:
@@ -259,6 +268,8 @@ class Query:
                 raise BindingError("当前可获取主表中没有符合筛选的未持有候选")
             raise BindingError("没有符合条件的已持有干员" if data["chars"] else "暂无持有干员记录")
         matches.sort(key=lambda item: (tuple(-n for n in item[0]), item[1]))
+        if self.order == "实装" and matches[0][0][0] < 0:
+            raise BindingError("匹配干员的实装顺序不可用，请管理员执行 /sklandresources box")
         pages = (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE
         if self.page > pages:
             raise BindingError(f"筛选结果共 {pages} 页，请指定有效页码")
@@ -274,8 +285,13 @@ class Query:
         ]
         if unknown:
             stats.append(("资料不足，未参与筛选", str(unknown)))
+        heading = (
+            "未持有候选 · 仅当前可获取主表" if self.missing else f"方舟干员 · {self.order}排序"
+        )
+        if self.missing and self.order == "实装":
+            heading += " · 实装排序"
         return Card(
-            "未持有候选 · 仅当前可获取主表" if self.missing else f"方舟干员 · {self.order}排序",
+            heading,
             label(name),
             label(binding.channel_name),
             label(status.get("level")),

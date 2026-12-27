@@ -791,7 +791,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         ) as capture:
             text = await ask("六星,女,种族：菲林,种族:黎博利")
             catalog.load.assert_awaited_once_with(
-                branches=False, gender=True, race=True, factions=False
+                branches=False, gender=True, race=True, factions=False, release=False
             )
             for value in (text, capture.await_args.args[0]):
                 self.assertIn("干员00", value)
@@ -803,6 +803,37 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("无法判断", await ask("其他"))
             self.assertIn("当前档案未列出", await ask("未持有,女,种族:萨卡兹"))
             self.assertIn("筛选示例", await ask("种族:"))
+
+    async def test_release_order_owned_missing_and_unknown(self):
+        data = self.roster_fixture()
+        data["status"]["charCnt"] = len(data["chars"])
+        module = importlib.import_module(self.main.__package__ + ".catalog")
+        catalog = self.bot.resources.catalog
+        entries = {
+            f"char_{i:02}": module.Entry(
+                f"候选{i}", 6, "近卫", base_id=f"char_{i:02}", obtainable=True, release=i - 1
+            )
+            for i in range(19)
+        }
+        catalog.load = AsyncMock(return_value=entries)
+
+        async def ask(term, page="1"):
+            return (await replies(self.bot.skland_box(event(), term, page)))[0]
+
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            text = await ask("实装")
+            self.assertTrue(catalog.load.await_args.kwargs["release"])
+            for rendered in (text, capture.await_args.args[0]):
+                self.assertIn("#1 候选16", rendered)
+            self.assertIn("实装顺序未知", await ask("实装", "2"))
+            self.assertIn("实装顺序不可用", await ask("名:干员00,实装"))
+            self.assertIn("#1 候选18", await ask("未持有,实装"))
+            self.assertIn("#1 候选17", await ask("未持有"))
+            del entries["char_01"]
+            self.assertIn("#17 干员01", await ask("实装", "2"))
+            self.assertIn("筛选示例", await ask("实装,获取"))
 
     async def test_faction_filter_by_name_and_code(self):
         data = self.roster_fixture()
@@ -897,14 +928,14 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
             text = await ask("六星,近战,分支:领主")
             catalog.load.assert_awaited_with(
-                branches=True, gender=False, race=False, factions=False
+                branches=True, gender=False, race=False, factions=False, release=False
             )
             self.assertIn("干员00 · 6★ 近卫 · 近战位 · 领主", text)
             self.assertIn("资料不足，未参与筛选：1", text)
             self.assertNotIn("干员01", text)
             text = await ask("远程位,分支：CASTER")
             catalog.load.assert_awaited_with(
-                branches=False, gender=False, race=False, factions=False
+                branches=False, gender=False, race=False, factions=False, release=False
             )
             self.assertIn("干员01", text)
             self.assertNotIn("资料不足", text)

@@ -290,13 +290,23 @@ class OperatorCatalog:
     def entries(self):
         return {key: entry for table in self.snapshots.values() for key, entry in table.items()}
 
-    async def load(self, force=False, *, branches=False, gender=False, race=False, factions=False):
+    async def load(
+        self,
+        force=False,
+        *,
+        branches=False,
+        gender=False,
+        race=False,
+        factions=False,
+        release=False,
+    ):
         branches = branches or gender or race
         async with self.lock:
             if (
                 force
                 or (branches and monotonic() >= self.branches.due)
                 or (factions and monotonic() >= self.teams.due)
+                or (release and monotonic() >= self.handbook.due)
                 or any(monotonic() >= src.due for src in self.sources.values())
                 or (
                     (gender or race)
@@ -320,7 +330,11 @@ class OperatorCatalog:
                         self.metadata = await self.branches.refresh(
                             client, ["https://prts.wiki/api.php"], self.metadata
                         )
-                    if force or ((gender or race) and self._needs_handbook(gender, race)):
+                    if (
+                        force
+                        or release
+                        or ((gender or race) and self._needs_handbook(gender, race))
+                    ):
                         if force:
                             self.handbook.due = 0
                         urls = [
@@ -341,8 +355,9 @@ class OperatorCatalog:
                             client, github_sources(urls), self.power_names
                         )
             entries = self.entries()
-            if not branches and not factions:
+            if not branches and not factions and not release:
                 return entries
+            order = catalog.release_order(entries, self.profiles) if release else {}
             names, profiles = self.metadata or ({}, {})
             for key, entry in entries.items():
                 sex, races = profiles.get(key, ("", frozenset()))
@@ -355,6 +370,7 @@ class OperatorCatalog:
                     gender=sex or fallback_sex,
                     races=races or fallback_races,
                     power_names=tuple(self.power_names.get(pid, "") for pid in entry.power_ids),
+                    release=order.get(key, -1),
                 )
             return entries
 

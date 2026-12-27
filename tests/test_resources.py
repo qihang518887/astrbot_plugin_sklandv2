@@ -170,6 +170,31 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fallback["char_2"].gender, "男")
             self.assertEqual(fallback["char_1"].races, {"萨卡兹", "菲林"})
 
+    async def test_release_order_no_profile_and_alternate_forms(self):
+        base = self.rules.rsplit("/", 1)[0]
+        entry = {"rarity": 5, "profession": "WARRIOR", "displayNumber": "A"}
+        self.responses[base + "/character_table.json"] = {
+            "char_1": entry,
+            "char_2": dict(entry, displayNumber="B"),
+        }
+        self.responses[base + "/char_patch_table.json"] = {
+            "infos": {"char_2": {"tmplIds": ["char_3"]}},
+            "patchChars": {"char_3": dict(entry, displayNumber=None), "char_4": entry},
+        }
+        url = base + "/handbook_info_table.json"
+        self.responses[url] = {
+            "handbookDict": {
+                "char_2": {},
+                "char_1": {"storyTextAudio": [{"stories": [{"storyText": "【性别】男"}]}]},
+            }
+        }
+        catalog = ds.OperatorCatalog()
+        entries = await catalog.load(release=True)
+        self.assertEqual([e.release for e in entries.values()], [1, 0, 0, 1])
+        self.assertEqual(len(self.calls), 3)
+        self.responses.clear()
+        self.assertEqual(await ds.OperatorCatalog().load(release=True), entries)
+
     async def test_power_table_and_legacy_ids(self):
         base = self.rules.rsplit("/", 1)[0]
         entry = {"rarity": 5, "profession": "WARRIOR", "nationId": "old"}
