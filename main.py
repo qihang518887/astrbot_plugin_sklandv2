@@ -24,7 +24,7 @@ from .accounts import (
     summary,
 )
 from .card_cache import ArkCardCache
-from .cards import label, load_card
+from .cards import endfield_options, label, load_card
 from .config import configure_resources
 from .data_source import ResourceUpdater
 from .exception import (
@@ -58,7 +58,7 @@ HELP = """🎮 森空岛 V2
 /sklandstatus [账号编号或角色码] · 只读今日记录，群内仅汇总
 /sklandcard [编号] · 查看角色，私聊显示角色码
 /sklandarkcard [角色码] · 方舟博士档案
-/sklandendcard [角色码] · 终末地管理员档案
+/sklandendcard [全部/页2/展示页2] [角色码] · 终末地管理员档案
 /sklandrogue [主题] [最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
 /sklandbox [全部/未持有,六星/分支:领主/名:阿米娅] [页码] [角色码] · 方舟干员
 /sklandgarrison [最近/页2/编号/收藏/收藏1] [角色码] · 卫戍协议
@@ -87,7 +87,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.5")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.17.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -367,16 +367,19 @@ class SklandPluginV2(Star):
         yield await self._profile(event, "arknights", choice)
 
     @filter.command("sklandendcard")
-    async def skland_endcard(self, event: AstrMessageEvent, choice: str = ""):
-        yield await self._profile(event, "endfield", choice)
+    async def skland_endcard(self, event: AstrMessageEvent, choice: str = "", view: str = ""):
+        yield await self._profile(event, "endfield", choice, view)
 
-    async def _profile(self, event, game, choice):
+    async def _profile(self, event, game, choice, view=""):
         try:
+            show_all, page = False, 1
+            if game == "endfield":
+                choice, show_all, page = endfield_options(choice, view)
             owner = owner_of(event)
             user, cred, role = await resolve_role(self.accounts, owner, game, choice)
             card = await load_card(
                 self.api, user, cred, role, self.config.get("show_player_name", True),
-                owner=owner, cache=self.card_cache,
+                owner=owner, cache=self.card_cache, show_all=show_all, page=page,
             )
             return await self._card_result(event, owner, user, card)
         except ACCOUNT_ERRORS as exc:

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .accounts import BindingError
 from .exception import RequestException
 from .render import renderer
 
@@ -91,7 +92,56 @@ def ark(data, name, server):
     return Card("明日方舟", name, server, label(status.get("level")), stats, sections)
 
 
-def endfield(data, name, server):
+def endfield_options(choice, view):
+    if choice.startswith(("全部", "页", "展示")):
+        choice, view = view, choice
+    if choice.startswith(("全部", "页", "展示")):
+        raise BindingError("请只指定一种干员展示方式")
+    if view in ("", "展示", "全部"):
+        return choice, view == "全部", 1
+    for prefix in ("页", "展示页", "全部页"):
+        if view.startswith(prefix):
+            number = view[len(prefix) :]
+            if 1 <= len(number) <= 4 and number.isdecimal() and int(number) > 0:
+                return choice, prefix != "展示页", int(number)
+    raise BindingError("参数示例：/sklandendcard 全部 或 /sklandendcard 页2 [角色码]")
+
+
+def endfield_team(data, show_all, page):
+    chars = rows(data.get("chars"))
+    config = obj(data.get("config"))
+    title = "全部干员" if show_all else "干员"
+    if not show_all and "charIds" in config:
+        ids = config["charIds"]
+        if not isinstance(ids, list) or not all(isinstance(cid, str) for cid in ids):
+            raise RequestException("干员展示设置异常")
+        by_id = {
+            obj(char.get("charData")).get("id"): char
+            for char in chars
+            if isinstance(obj(char.get("charData")).get("id"), str)
+        }
+        chars = [by_id[cid] for cid in dict.fromkeys(ids) if cid and cid in by_id]
+        title = "展示干员"
+    pages = max(1, (len(chars) + 7) // 8)
+    if page > pages:
+        raise BindingError(f"{title}共 {pages} 页，请指定有效页码")
+    start = (page - 1) * 8
+    team = []
+    for char in chars[start : start + 8]:
+        weapon = obj(obj(char.get("weapon")).get("weaponData"))
+        team.append(
+            f"{label(obj(char.get('charData')).get('name'))}　Lv.{label(char.get('level'))} · {label(weapon.get('name'))}"
+        )
+    if not team:
+        team.append(
+            "暂无匹配的展示干员，可用 /sklandendcard 全部"
+            if title == "展示干员"
+            else "暂无干员资料"
+        )
+    return f"{title}与武器 · 第 {page}/{pages} 页", team
+
+
+def endfield(data, name, server, show_all=False, page=1):
     base = data["base"]
     stats = [
         ("理智", ratio(data, "dungeon", "curStamina", "maxStamina")),
@@ -109,37 +159,33 @@ def endfield(data, name, server):
     domains = [
         f"{label(d.get('name'))} · Lv.{label(d.get('level'))}" for d in rows(data.get("domain"))[:8]
     ]
-    team = []
-    for char in rows(data.get("chars"))[:8]:
-        weapon = obj(obj(char.get("weapon")).get("weaponData"))
-        team.append(
-            f"{label(obj(char.get('charData')).get('name'))}　Lv.{label(char.get('level'))} · {label(weapon.get('name'))}"
-        )
     return Card(
         "明日方舟：终末地",
         name,
         server,
         label(base.get("level")),
         stats,
-        [("探索进度", progress), ("地区发展", domains), ("干员与武器 · 前 8 位", team)],
+        [("探索进度", progress), ("地区发展", domains), endfield_team(data, show_all, page)],
         True,
     )
 
 
-async def load_card(api, user, cred, binding, show_name, *, owner, cache):
+async def load_card(api, user, cred, binding, show_name, *, owner, cache, show_all=False, page=1):
     name = label(binding.nickname if show_name else user.get("last_username"))
     server = label(binding.channel_name)
     if binding.app_code == "arknights":
         data = obj(await cache.get(owner, user, cred, binding))
-        key, field, expected, project = "status", "uid", binding.uid, ark
+        key, field, expected = "status", "uid", binding.uid
     else:
         role = binding.roles[0]
         uid = user.get("account_id") or await api.get_account_id(cred)
         data = obj(
             await api.get_endfield_card(cred, str(role["roleId"]), str(role["serverId"]), uid)
         )
-        key, field, expected, project = "base", "roleId", role["roleId"], endfield
+        key, field, expected = "base", "roleId", role["roleId"]
     base = obj(data.get(key))
     if not base or (base.get(field) and str(base[field]) != str(expected)):
         raise RequestException("角色档案为空或身份不匹配")
-    return project(data, name, server)
+    if binding.app_code == "arknights":
+        return ark(data, name, server)
+    return endfield(data, name, server, show_all, page)

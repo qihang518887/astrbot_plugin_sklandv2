@@ -1103,6 +1103,51 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("失败", text)
             self.assertNotIn("private", text)
 
+    async def test_endfield_showcase_and_all_pages(self):
+        self.card_fixtures()
+        role = "1:endfield:66:2:12"
+        request = self.bot.api.get_endfield_card
+        data = request.return_value
+        data["chars"] = [
+            {
+                "charData": {"id": str(i), "name": f"成员{i:02}"},
+                "level": i,
+                "weapon": {"weaponData": {"name": f"武器{i:02}"}},
+            }
+            for i in range(1, 11)
+        ]
+        data["config"] = {"charIds": ["10", "unknown", "1", "10"]}
+
+        async def ask(*args):
+            return (await replies(self.bot.skland_endcard(event(), *args)))[0]
+
+        for invalid in ("页0", "展示页-1", "全部页x"):
+            self.assertIn("参数示例", await ask(invalid, role))
+        request.assert_not_awaited()
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            text = await ask(role)
+            for result in (text, capture.await_args.args[0]):
+                self.assertLess(result.index("成员10"), result.index("成员01"))
+                self.assertEqual(result.count("成员10"), 1)
+                self.assertNotIn("成员02", result)
+            data["config"]["charIds"] = []
+            self.assertNotIn("成员01", await ask(role))
+            first = await ask(role, "全部")
+            self.assertIn("成员08", first)
+            self.assertNotIn("成员09", first)
+            second = await ask("页2", role)
+            for result in (second, capture.await_args.args[0]):
+                self.assertIn("第 2/2 页", result)
+                self.assertIn("成员09", result)
+                self.assertIn("武器10", result)
+                self.assertNotIn("成员08", result)
+            self.assertIn("共 2 页", await ask("页3", role))
+            data["config"]["charIds"] = [str(i) for i in range(10, 0, -1)]
+            self.assertIn("成员01", await ask("展示页2", role))
+            self.assertIn("多个角色", await ask())
+
     async def test_unbind_during_card_render(self):
         self.card_fixtures()
 
