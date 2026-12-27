@@ -67,7 +67,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.6.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.6.1")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -400,13 +400,26 @@ class SklandPluginV2(Star):
             cred, bindings = await self.accounts.authenticate(user["token"])
             if choice:
                 bindings = [select_role(user["slot"], bindings, choice, game)]
-            batches = await self.history.fetch(user["token"], game, cred=cred, bindings=bindings)
+            try:
+                batches = await self.history.fetch(
+                    user["token"], game, cred=cred, bindings=bindings
+                )
+            except (RequestException, LoginException, UnauthorizedException) as exc:
+                # 仅在本次已成功读取绑定后回退。登录、选角和数据库错误不能被缓存掩盖。
+                if game != "endfield":
+                    raise
+                await self.accounts.require(owner, user)
+                cached = await self.history.cached_endfield(owner, bindings)
+                if not any(records for _, records in cached):
+                    raise
+                logger.warning("终末地抽卡未更新，使用本地历史：%s", type(exc).__name__)
+                return cred, cached, True
             async with self.accounts.lock:
                 await self.accounts.require(owner, user)
-                return cred, await self.history.merge(owner, batches)
+                return cred, await self.history.merge(owner, batches), False
 
     async def _import_text(self, owner, user):
-        _, batches = await self._sync(owner, user)
+        _, batches, _ = await self._sync(owner, user)
         if not batches:
             return "未找到可同步的角色"
         lines = [f"{b.game_name} · {b.channel_name}：{len(records)} 条" for b, records in batches]
@@ -457,7 +470,7 @@ class SklandPluginV2(Star):
             choice = choice or profile["defaults"].get(game, "")
             user = self.accounts.pick(profile, choice.split(":", 1)[0])
             yield event.plain_result("正在同步并分析抽卡历史…")
-            cred, batches = await self._sync(owner, user, game, choice)
+            cred, batches, cached = await self._sync(owner, user, game, choice)
             if not batches:
                 yield event.plain_result("未绑定该游戏角色")
                 return
@@ -471,7 +484,9 @@ class SklandPluginV2(Star):
                 fallback = ""
                 if records:
                     try:
-                        image, fallback = await self.view.render(binding, records, cred, name, page)
+                        image, fallback = await self.view.render(
+                            binding, records, cred, name, page, cached=cached
+                        )
                     except (ValueError, KeyError, OSError, RequestException) as exc:
                         logger.warning(f"抽卡图片生成失败：{type(exc).__name__}")
                 await self.accounts.require(owner, user)
@@ -483,6 +498,8 @@ class SklandPluginV2(Star):
                     detail = (
                         f"图片生成失败，本地历史共 {len(records)} 抽" if records else "暂无抽卡记录"
                     )
+                    if cached:
+                        detail = "未更新 · " + (detail if records else "本角色暂无本地历史")
                     yield event.plain_result(f"{name} · {binding.channel_name}：{detail}")
         except SYNC_ERRORS as exc:
             yield event.plain_result(failure("抽卡分析", exc))

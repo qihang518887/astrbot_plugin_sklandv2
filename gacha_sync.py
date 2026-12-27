@@ -67,6 +67,17 @@ class GachaSync:
             return []
         return await asyncio.to_thread(self._merge, owner, batches)
 
+    async def cached_endfield(self, owner, bindings):
+        selected = list(characters(b for b in bindings if b.app_code == "endfield" and b.uid))
+        if not selected or not self.path.is_file():
+            return []
+        return await asyncio.to_thread(self._cached_endfield, owner, selected)
+
+    def _cached_endfield(self, owner, selected):
+        uri = self.path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db, db:
+            return [(b, _history(db, owner, b.role_key(b.roles[0]))) for b in selected]
+
     def _merge(self, owner: str, batches: list[Batch]) -> list[Batch]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         history = []
@@ -86,13 +97,16 @@ class GachaSync:
                     WHERE pulls.pool_version IS NULL AND excluded.pool_version IS NOT NULL""",
                     ((owner, role, *_row(binding.app_code, record)) for record in records),
                 )
-                rows = db.execute(
-                    """SELECT payload FROM pulls WHERE owner=? AND role=?
-                                     ORDER BY ts DESC, pos DESC""",
-                    (owner, role),
-                )
-                history.append((binding, [json.loads(row[0]) for row in rows]))
+                history.append((binding, _history(db, owner, role)))
         return history
+
+
+def _history(db, owner, role):
+    rows = db.execute(
+        "SELECT payload FROM pulls WHERE owner=? AND role=? ORDER BY ts DESC, pos DESC",
+        (owner, role),
+    )
+    return [json.loads(row[0]) for row in rows]
 
 
 def _row(game: str, record: dict) -> tuple:

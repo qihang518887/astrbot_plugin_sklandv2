@@ -81,8 +81,9 @@ def pages(view):
 
 async def render_page(view, page):
     chunks = pages(view)
+    prefix = "【未更新 · 本地历史】" if view.is_cached else ""
     if not 1 <= page <= len(chunks):
-        return None, f"{view.nickname} · 共 {len(chunks)} 页，请指定有效页码"
+        return None, f"{prefix}{view.nickname} · 共 {len(chunks)} 页，请指定有效页码"
     overview = [(c.title, summary(c)) for c in view.categories] if page == 1 else []
     if page == 1:
         record = view.record
@@ -93,7 +94,7 @@ async def render_page(view, page):
             )
         )
     groups = chunks[page - 1]
-    title = f"{view.nickname} · {view.server_name}　{page}/{len(chunks)}"
+    title = f"{prefix}{view.nickname} · {view.server_name}　{page}/{len(chunks)}"
     note = "方括号为系列出货间隔 · — 表示未知 · 免费抽不计入保底"
     if page < len(chunks):
         note += f"\n下一页：/sklandendgacha {page + 1}（临时选角请在页码前加角色码）"

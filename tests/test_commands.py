@@ -639,6 +639,74 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertIn("失败", text)
         self.bot.history.merge.assert_not_awaited()
 
+    async def test_ef_cached_only_for_verified_role(self):
+        self.card_fixtures()
+        api = self.bot.api
+        history = self.bot.history
+        owner = self.main.owner_of(event())
+        first, second = self.main.characters(api.get_binding_list.return_value[1:])
+        row = {
+            "gachaTs": "1700000000000",
+            "seqId": 1,
+            "charId": "c",
+            "charName": "本地角色",
+            "poolId": "special_x",
+            "rarity": 6,
+            "_pool_type": "Special",
+        }
+        await history.merge(owner, [(first, [row]), (second, [dict(row, charName="其他服")])])
+        await history.merge("other", [(first, [dict(row, charName="其他人")])])
+        original = history.path.read_bytes()
+        history.fetch = AsyncMock(side_effect=self.main.RequestException("sensitive-url"))
+        api.get_ef_gacha_content = AsyncMock()
+
+        async def ask(page=""):
+            return (await replies(self.bot.skland_endgacha(event(), "1:endfield:66:1:11", page)))[
+                -1
+            ]
+
+        with (
+            patch.object(self.views.ef_gacha_pool_data, "load", AsyncMock()) as load,
+            patch.object(
+                self.main.renderer, "render_html", AsyncMock(return_value=None)
+            ) as capture,
+        ):
+            text = await ask()
+            self.assertIn("未更新", text)
+            self.assertIn("未更新", capture.await_args.args[0])
+            self.assertIn("本地角色", text)
+            for word in ("其他服", "其他人", "sensitive-url"):
+                self.assertNotIn(word, text)
+            self.assertIn("未更新", await ask("99"))
+            self.assertIn("失败", (await replies(self.bot.skland_import(event())))[-1])
+            load.assert_not_awaited()
+            api.get_ef_gacha_content.assert_not_awaited()
+        self.assertEqual(original, history.path.read_bytes())
+        with patch.object(history, "cached_endfield", AsyncMock()) as read:
+            api.get_binding_list.return_value = []
+            self.assertIn("角色不存在", await ask())
+            api.get_binding_list.side_effect = self.main.RequestException("sensitive-url")
+            self.assertIn("失败", await ask())
+            read.assert_not_awaited()
+
+    async def test_ef_no_cache_or_unbound(self):
+        self.card_fixtures()
+        history = self.bot.history
+        history.path = history.path.with_name("absent.sqlite3")
+        history.fetch = AsyncMock(side_effect=self.main.RequestException("offline"))
+        text = (await replies(self.bot.skland_endgacha(event())))[-1]
+        self.assertIn("失败", text)
+        self.assertFalse(history.path.exists())
+
+        async def remove(*args, **kwargs):
+            await replies(self.bot.skland_logout(event(), "1", "确认"))
+            raise self.main.RequestException("offline")
+
+        history.fetch.side_effect = remove
+        with patch.object(history, "cached_endfield", AsyncMock()) as read:
+            self.assertIn("登录", (await replies(self.bot.skland_endgacha(event())))[-1])
+            read.assert_not_awaited()
+
     async def test_unload_cancels_import(self):
         self.bot.api.get_binding_list.return_value = [NS(nickname="N")]
         entered = asyncio.Event()

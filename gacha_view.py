@@ -9,7 +9,7 @@ class GachaView:
         self.api = api
         self.table = GachaTableData()
 
-    async def render(self, binding, records, cred, name, page=1):
+    async def render(self, binding, records, cred, name, page=1, *, cached=False):
         if binding.app_code == "arknights":
             from .gacha_utils import GachaRecordItem, group_gacha_records
 
@@ -39,18 +39,20 @@ class GachaView:
         from .ef_pages import render_page
         from .schemas.endfield.gacha.view import EfGachaView
 
-        await ef_gacha_pool_data.load()
+        if not cached:
+            await ef_gacha_pool_data.load()
         grouped = self._group_ef_records(records)
-        await self._apply_ef_pool_info(grouped, binding.channel_master_id)
+        await self._apply_ef_pool_info(grouped, binding.channel_master_id, local_only=cached)
         view = EfGachaView.from_record(
             grouped,
             nickname=name,
             role_id=str(binding.roles[0]["roleId"]),
             server_name=binding.channel_name,
+            is_cached=cached,
         )
         return await render_page(view, page)
 
-    async def _apply_ef_pool_info(self, grouped, server_id: str):
+    async def _apply_ef_pool_info(self, grouped, server_id: str, *, local_only=False):
         """为每个 SPECIAL / WEAPON 卡池补充 UP 角色信息
 
         优先使用本地 GachaPoolTable 数据，缺失时调用 Content API 兜底。
@@ -64,6 +66,8 @@ class GachaView:
                 pool.up6_name = local_pool.up6_name
                 continue
 
+            if local_only:
+                continue
             # 本地无数据，调 API 兜底
             try:
                 content = await self.api.get_ef_gacha_content(pool.pool_id, server_id)
