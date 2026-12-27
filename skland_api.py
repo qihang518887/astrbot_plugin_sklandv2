@@ -184,10 +184,16 @@ class SklandAPI:
     def __init__(self, max_retries: int = 3):
         self.max_retries = max_retries
         self._client: httpx.AsyncClient | None = None
+        self._closed = False
         self._did: str | None = None
         self._log_filter = _PrivateRequestFilter()
 
+    def _require_open(self):
+        if self._closed:
+            raise RequestException("插件已停止，请稍后重试")
+
     async def _get_client(self) -> httpx.AsyncClient:
+        self._require_open()
         if self._client is None:
             self._client = _new_client()
             for name in ("httpx", "httpcore.http11"):
@@ -195,6 +201,7 @@ class SklandAPI:
         return self._client
 
     async def close(self):
+        self._closed = True
         if self._client:
             try:
                 await self._client.aclose()
@@ -215,6 +222,7 @@ class SklandAPI:
         client = await self._get_client()
 
         for attempt in range(1, self.max_retries + 1):
+            self._require_open()
             try:
                 if method.upper() == "GET":
                     resp = await client.get(url, headers=headers, params=params)
@@ -815,6 +823,7 @@ class SklandAPI:
     async def get_ak_cookie(self, role_token: str) -> str:
         """获取明日方舟官网cookie (ak-user-center)"""
         # 登录响应会设置 Cookie，不应写入多账号共用的客户端。
+        self._require_open()
         try:
             async with _new_client() as client:
                 response = await client.post(

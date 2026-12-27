@@ -87,7 +87,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.4")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.16.5")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -486,6 +486,23 @@ class SklandPluginV2(Star):
             yield event.plain_result(failure("查询战争回响", exc))
 
     async def _sync(self, owner, user, game=None, choice=""):
+        if self._closing:
+            raise BindingError("插件正在重载，请稍后重新同步")
+        # 自动导入自身已受管；手动命令只取消插件创建的子任务，不取消宿主事件。
+        if asyncio.current_task() in self._tasks:
+            return await self._run_sync(owner, user, game, choice)
+        task = asyncio.create_task(self._run_sync(owner, user, game, choice))
+        self._tasks.add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if self._closing and not asyncio.current_task().cancelling():
+                raise BindingError("插件正在重载，请稍后重新同步") from None
+            raise
+        finally:
+            self._tasks.discard(task)
+
+    async def _run_sync(self, owner, user, game, choice):
         async with self._sync_slots:
             await self.accounts.require(owner, user)
             cred, bindings = await self.accounts.authenticate(user["token"])
@@ -507,7 +524,14 @@ class SklandPluginV2(Star):
                 return cred, cached, True
             async with self.accounts.lock:
                 await self.accounts.require(owner, user)
-                return cred, await self.history.merge(owner, batches), False
+                # SQLite 在线程中执行，取消等待不会停止事务。收尾前不能释放绑定锁。
+                merge = asyncio.create_task(self.history.merge(owner, batches))
+                try:
+                    records = await asyncio.shield(merge)
+                except asyncio.CancelledError:
+                    await asyncio.gather(merge, return_exceptions=True)
+                    raise
+                return cred, records, False
 
     async def _import_text(self, owner, user):
         _, batches, _ = await self._sync(owner, user)

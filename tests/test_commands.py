@@ -1424,6 +1424,53 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("登录", (await replies(self.bot.skland_endgacha(event())))[-1])
             read.assert_not_awaited()
 
+    async def test_unload_stops_manual_and_queued_imports(self):
+        bot = self.bot
+        bot._sync_slots = asyncio.Semaphore(1)
+        entered = asyncio.Event()
+
+        async def pending(*args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        bot.history.fetch = AsyncMock(side_effect=pending)
+        bot.history.merge = AsyncMock()
+        first = asyncio.create_task(replies(bot.skland_import(event())))
+        await asyncio.wait_for(entered.wait(), 2)
+        second = asyncio.create_task(replies(bot.skland_import(event())))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        self.assertEqual(len(bot._tasks), 2)
+        await asyncio.wait_for(bot.terminate(), 2)
+        for result in (await first, await second, await replies(bot.skland_import(event()))):
+            self.assertIn("重载", result[-1])
+        self.assertEqual(bot.history.fetch.await_count, 1)
+        bot.history.merge.assert_not_awaited()
+        self.assertFalse(bot._tasks)
+
+    async def test_unload_waits_for_merge_under_binding_lock(self):
+        bot = self.bot
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def merge(*args):
+            started.set()
+            await finish.wait()
+            return []
+
+        bot.history.fetch = AsyncMock(return_value=[])
+        bot.history.merge = merge
+        command = asyncio.create_task(replies(bot.skland_import(event())))
+        await asyncio.wait_for(started.wait(), 2)
+        close = asyncio.create_task(bot.terminate())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        self.assertTrue(bot.accounts.lock.locked())
+        self.assertFalse(close.done())
+        finish.set()
+        await asyncio.wait_for(close, 2)
+        self.assertIn("重载", (await command)[-1])
+        self.assertFalse(bot.accounts.lock.locked())
+
     async def test_unload_cancels_import(self):
         self.bot.api.get_binding_list.return_value = [NS(nickname="N")]
         entered = asyncio.Event()

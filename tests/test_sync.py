@@ -351,6 +351,15 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RequestException):
                 await self.api.get_account_id(cred)
 
+    async def test_closed_client_never_reopens(self):
+        await self.api.close()
+        with patch("_sync_plugin.skland_api._new_client") as factory:
+            with self.assertRaises(RequestException):
+                await self.api._request("GET", "https://example.invalid/")
+            with self.assertRaises(RequestException):
+                await self.api.get_ak_cookie("dummy")
+            factory.assert_not_called()
+
     async def test_client_setup_failure_and_recovery(self):
         for error in (httpx.InvalidURL, ValueError, OSError, ImportError):
             with patch.object(httpx, "AsyncClient", side_effect=error("private_marker")) as init:

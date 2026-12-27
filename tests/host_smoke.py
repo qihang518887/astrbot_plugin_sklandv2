@@ -133,8 +133,23 @@ async def smoke(root: Path):
         bot.api.get_binding_list.return_value = [binding]
         assert "已设置" in (await command("sklanddefault 2:arknights:55:1:55"))[0]
         assert "确认" in (await command("sklandlogout 2"))[0]
+        entered, stopped = asyncio.Event(), asyncio.Event()
+
+        async def pending_fetch(*args, **kwargs):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        bot.history.fetch = pending_fetch
+        importing = asyncio.create_task(command("sklandimport"))
+        await asyncio.wait_for(entered.wait(), 3)
         ok, err = await manager.reload(name)
         assert ok, err
+        assert stopped.is_set()
+        assert "重载" in (await asyncio.wait_for(importing, 3))[-1]
+        assert not bot._tasks and bot.api._closed
         await asyncio.sleep(0)
         assert not bot.scheduler.running
         plugin = ctx.get_registered_star(name)
