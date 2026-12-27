@@ -636,7 +636,8 @@ class SklandAPI:
             if response.get("code") != 0:
                 logger.warning("获取终末地卡片失败")
                 return None
-            return response.get("data", {}).get("detail")
+            data = response.get("data")
+            return data.get("detail") if isinstance(data, dict) else None
         except RequestException:
             logger.warning("获取终末地卡片请求失败")
             return None

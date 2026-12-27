@@ -22,12 +22,13 @@ from .accounts import (
     status_text,
     summary,
 )
+from .cards import load_card
 from .config import configure_resources
 from .exception import LoginException, RequestException, UnauthorizedException
 from .gacha_sync import GachaSync
 from .gacha_view import GachaView
 from .render import renderer
-from .roles import characters, select_role, selector
+from .roles import characters, resolve_role, select_role, selector
 from .skland_api import SklandAPI
 
 PLUGIN_NAME = "astrbot_plugin_sklandv2"
@@ -41,6 +42,8 @@ HELP = """🎮 森空岛 V2
 /sklandsign [编号] · 手动签到
 /sklandstatus · 查看今日签到记录
 /sklandcard [编号] · 查看角色，私聊显示角色码
+/sklandarkcard [角色码] · 方舟博士档案
+/sklandendcard [角色码] · 终末地管理员档案
 /sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
 /sklandarkgacha [角色码] · 明日方舟抽卡分析
 /sklandendgacha [角色码] · 终末地抽卡分析
@@ -61,7 +64,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.2.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.3.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -318,6 +321,29 @@ class SklandPluginV2(Star):
             yield event.plain_result("\n".join(lines))
         except ACCOUNT_ERRORS as exc:
             yield event.plain_result(failure("查询角色", exc))
+
+    @filter.command("sklandarkcard")
+    async def skland_arkcard(self, event: AstrMessageEvent, choice: str = ""):
+        yield await self._profile(event, "arknights", choice)
+
+    @filter.command("sklandendcard")
+    async def skland_endcard(self, event: AstrMessageEvent, choice: str = ""):
+        yield await self._profile(event, "endfield", choice)
+
+    async def _profile(self, event, game, choice):
+        try:
+            owner = owner_of(event)
+            user, cred, role = await resolve_role(self.accounts, owner, game, choice)
+            card = await load_card(
+                self.api, user, cred, role, self.config.get("show_player_name", True)
+            )
+            image = await card.image()
+            await self.accounts.require(owner, user)
+            if image:
+                return event.chain_result([Comp.Image.fromBytes(image)])
+            return event.plain_result(card.text())
+        except ACCOUNT_ERRORS as exc:
+            return event.plain_result(failure("查询角色档案", exc))
 
     async def _sync(self, owner, user, game=None, choice=""):
         async with self._sync_slots:

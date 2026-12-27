@@ -225,6 +225,87 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             await accounts.bind(event(), "late", stale)
         self.assertEqual(list((await accounts.profile(owner))["accounts"]), ["2"])
 
+    def card_fixtures(self):
+        api = self.bot.api
+        ak = self.api.UserBinding("arknights", "方舟", "博士", "官服", "55", 1, "1")
+        ef = self.api.UserBinding(
+            "endfield",
+            "终末地",
+            "管理员",
+            "国服",
+            "66",
+            2,
+            "1",
+            [{"roleId": "11", "serverId": "1"}, {"roleId": "12", "serverId": "2"}],
+        )
+        api.get_binding_list.return_value = [ak, ef]
+        api.get_ark_card = AsyncMock(
+            return_value={
+                "status": {"uid": "55", "level": 120, "ap": {"current": 0, "max": 135}},
+                "building": {"tiredChars": []},
+                "assistChars": [{"charId": "a", "level": 80}],
+                "charInfoMap": {"a": {"name": "测试干员"}},
+            }
+        )
+        api.get_endfield_card = AsyncMock(
+            return_value={
+                "base": {"roleId": "12", "level": 40, "worldLevel": 3},
+                "dailyMission": {"dailyActivation": 60, "maxDailyActivation": 100},
+                "chars": [
+                    {
+                        "charData": {"name": "测试角色"},
+                        "weapon": {"weaponData": {"name": "测试武器"}},
+                    }
+                ],
+            }
+        )
+
+    async def test_profile_identity_and_fallback(self):
+        await self.add_second()
+        self.card_fixtures()
+        self.bot.config["show_player_name"] = False
+        api = self.bot.api
+        self.assertIn("多个角色", (await replies(self.bot.skland_endcard(event())))[0])
+        api.get_endfield_card.assert_not_awaited()
+        await replies(self.bot.skland_default(event(), "1:endfield:66:2:12"))
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = (await replies(self.bot.skland_endcard(event())))[0]
+            self.assertIn("测试武器", text)
+            self.assertNotIn("管理员", text)
+            api.get_endfield_card.assert_awaited_once_with(
+                api.get_credential.return_value, "12", "2", "101"
+            )
+            text = (await replies(self.bot.skland_arkcard(event())))[0]
+            self.assertIn("0 / 135", text)
+            self.assertIn("测试干员", text)
+            self.assertNotIn("博士", text)
+            api.get_ark_card.return_value = {"status": {"uid": "wrong", "name": "private"}}
+            text = (await replies(self.bot.skland_arkcard(event())))[0]
+            self.assertIn("失败", text)
+            self.assertNotIn("private", text)
+
+    async def test_unbind_during_card_render(self):
+        self.card_fixtures()
+
+        async def unbind(*args, **kwargs):
+            await replies(self.bot.skland_logout(event(), "1", "确认"))
+            return b"stale"
+
+        with patch.object(self.main.renderer, "render_template", unbind):
+            self.assertIn("登录", (await replies(self.bot.skland_arkcard(event())))[0])
+
+    @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
+    async def test_profile_png(self):
+        self.card_fixtures()
+        for cmd in (
+            self.bot.skland_arkcard(event()),
+            self.bot.skland_endcard(event(), "1:endfield:66:2:12"),
+        ):
+            image = (await replies(cmd))[0]
+            self.assertIsInstance(image, bytes, str(image)[:80])
+            self.assertEqual(image[:4], b"\x89PNG")
+            self.assertEqual(int.from_bytes(image[16:20], "big"), 1080)
+
     async def test_scheduler_start_stop(self):
         await self.bot.initialize()
         self.assertIsNotNone(self.bot.scheduler.get_job("sklandv2_auto_sign"))
