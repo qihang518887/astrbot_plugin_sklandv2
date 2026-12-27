@@ -116,8 +116,13 @@ class GachaSync:
                 )
                 db.executemany(
                     """INSERT INTO pulls VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT DO UPDATE SET payload=excluded.payload, pool_version=excluded.pool_version
-                    WHERE pulls.pool_version IS NULL AND excluded.pool_version IS NOT NULL""",
+                    ON CONFLICT DO UPDATE SET
+                        payload=json_set(pulls.payload, '$.poolVersion', excluded.pool_version),
+                        pool_version=excluded.pool_version
+                    WHERE pulls.pool_version IS NULL AND excluded.pool_version IS NOT NULL
+                      AND json_extract(pulls.payload, '$.poolId') = json_extract(excluded.payload, '$.poolId')
+                      AND json_extract(pulls.payload, '$.' || pulls.kind || 'Id') =
+                          json_extract(excluded.payload, '$.' || pulls.kind || 'Id')""",
                     ((owner, role, *_row(binding.app_code, record)) for record in records),
                 )
                 history.append((binding, _history(db, owner, role)))

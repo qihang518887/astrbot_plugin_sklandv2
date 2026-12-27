@@ -75,6 +75,26 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         result = await self.sync.merge("one", [(a, [draw]), (b, [])])
         self.assertEqual(result, [(a, [updated]), (b, [])])
 
+    async def test_ef_backfill_only_changes_missing_version(self):
+        role = replace(self.ef, roles=[self.ef.roles[0]])
+        draw = dict(pull(0), seqId="9", _item_type="char", _pool_type="Rerun", isFree=True)
+        weapon = dict(draw, _item_type="weapon", weaponId="wp", isFree=False)
+        await self.sync.merge("one", [(role, [draw, weapon])])
+        incoming = dict(draw, poolVersion=3, isFree=False, rarity=1, poolName="新版池名")
+        with self.assertRaises(RequestException):
+            await self.sync.merge("one", [(role, [incoming]), (role, [{}])])
+        conflicts = [
+            dict(incoming, poolId="other"),
+            dict(incoming, charId="other"),
+            dict(weapon, poolVersion=4, weaponId="other"),
+        ]
+        [(_, history)] = await self.sync.merge("one", [(role, conflicts)])
+        self.assertCountEqual(history, [draw, weapon])
+        batch = [incoming, dict(incoming, poolVersion=5), dict(weapon, poolVersion=0, isNew=True)]
+        await self.sync.merge("one", [(role, batch)])
+        [(_, history)] = await self.sync.cached_endfield("one", [role])
+        self.assertCountEqual(history, [dict(draw, poolVersion=3), dict(weapon, poolVersion=0)])
+
     async def test_ark_all_categories_and_repeated_cursor(self):
         self.api.get_grant_code = self.api.get_role_token = self.api.get_ak_cookie = AsyncMock(
             return_value="x"
