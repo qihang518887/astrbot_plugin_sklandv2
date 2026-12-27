@@ -1,0 +1,111 @@
+"""终末地战争回响：查询指定赛季，展示所选轮换各组的最高通关难度。"""
+
+from .accounts import BindingError
+from .cards import Card, label
+from .exception import RequestException
+from .schemas.endfield.war_echoes import WarEchoesView
+
+
+def number(value, *, relative=False):
+    if value in ("", "当前"):
+        return None
+    digits = value.removeprefix("-") if relative else value
+    if len(digits) > 12 or not digits.isdecimal() or int(digits) == 0:
+        raise BindingError("赛季、轮换请填正整数 ID 或「当前」；赛季可用 -1 表示上一赛季")
+    return int(value)
+
+
+def duration(value):
+    try:
+        seconds = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return "—"
+    return f"{seconds // 60}分{seconds % 60:02d}秒" if seconds > 0 else "—"
+
+
+def report(view: WarEchoesView):
+    season, week, honor = view.season, view.week, view.honor
+    stats = [
+        ("赛季评级", season.rating),
+        ("轮换评级", week.rating),
+        ("轮换星数", str(week.stars)),
+        ("金荣勋", str(honor.gold)),
+        ("银荣勋", str(honor.silver)),
+        ("铜荣勋", str(honor.bronze)),
+    ]
+    sections = [
+        (
+            "赛季与轮换",
+            [
+                f"{label(season.id)} · {label(season.name)}",
+                f"{label(week.id)} · {label(week.name)}",
+            ],
+        )
+    ]
+    for group in week.dungeonGroups:
+        dungeon = group.selected_dungeon
+        lines = [f"{group.star} 星" + (" · 额外目标达成" if group.plusTask else "")]
+        if not dungeon:
+            lines.append("尚未通关")
+        else:
+            difficulty = (
+                "残酷"
+                if dungeon is group.cruelDungeon
+                else "困难"
+                if dungeon is group.hardDungeon
+                else "普通"
+            )
+            lines.append(f"最高通关：{difficulty} · {label(dungeon.name or group.name)}")
+            if dungeon.bestRecord:
+                best = dungeon.bestRecord
+                lines.append("最佳用时：" + duration(best.passTs))
+                if best.chars:
+                    lines.append("队伍等级：" + " / ".join(str(c.level) for c in best.chars))
+            if dungeon.enemies:
+                lines.append("敌人：" + "、".join(label(e.name or e.id) for e in dungeon.enemies))
+        sections.append((label(group.name), lines))
+    if not week.dungeonGroups:
+        sections.append(("关卡", ["本轮暂无关卡记录"]))
+    sections.append(
+        ("可选轮换", ["、".join(f"{label(w.id)}:{label(w.name)}" for w in season.weeks)])
+    )
+    return Card("终末地 / 战争回响", view.nickname, view.server_name, "", stats, sections, True)
+
+
+async def load(accounts, owner, user, cred, binding, season, week, show_name):
+    api = accounts.api
+    uid = user.get("account_id") or await api.get_account_id(cred)
+    role_id = str(binding.roles[0]["roleId"])
+
+    async def fetch(season_id):
+        await accounts.require(owner, user)
+        return await api.get_war_echoes(
+            cred,
+            user_id=uid,
+            role_id=role_id,
+            server_id=str(binding.channel_master_id),
+            season_id=season_id,
+        )
+
+    relative = season is not None and season < 0
+    data = await fetch(None if relative else season)
+    if relative:
+        try:
+            season = data.select_season(season).id
+        except ValueError as exc:
+            raise BindingError(str(exc)) from exc
+        if not season:
+            raise RequestException("缺少赛季 ID")
+        data = await fetch(season)
+    try:
+        view = WarEchoesView.from_data(
+            data,
+            season_id=season,
+            week_id=week,
+            nickname=label(binding.nickname if show_name else user.get("last_username")),
+            role_id=role_id,
+            server_name=label(binding.channel_name),
+        )
+    except ValueError as exc:
+        raise BindingError(str(exc)) from exc
+    return report(view)

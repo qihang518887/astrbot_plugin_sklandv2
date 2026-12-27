@@ -13,7 +13,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools, register
 
-from . import rogue
+from . import rogue, war
 from .accounts import (
     GROUPS,
     Accounts,
@@ -46,6 +46,7 @@ HELP = """🎮 森空岛 V2
 /sklandarkcard [角色码] · 方舟博士档案
 /sklandendcard [角色码] · 终末地管理员档案
 /sklandrogue [主题] [最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
+/sklandefwar [赛季] [轮换] [角色码] · 战争回响，-1 查上一赛季
 /sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
 /sklandarkgacha [角色码] · 明日方舟抽卡分析
 /sklandendgacha [角色码] [页码] · 终末地七类抽卡分析
@@ -66,7 +67,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.5.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.6.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -369,6 +370,29 @@ class SklandPluginV2(Star):
             yield await self._card_result(event, owner, user, card)
         except ACCOUNT_ERRORS as exc:
             yield event.plain_result(failure("查询集成战略", exc))
+
+    @filter.command("sklandefwar")
+    async def skland_efwar(
+        self, event: AstrMessageEvent, season: str = "", week: str = "", choice: str = ""
+    ):
+        try:
+            season_id = war.number(season, relative=True)
+            week_id = war.number(week)
+            owner = owner_of(event)
+            user, cred, role = await resolve_role(self.accounts, owner, "endfield", choice)
+            card = await war.load(
+                self.accounts,
+                owner,
+                user,
+                cred,
+                role,
+                season_id,
+                week_id,
+                self.config.get("show_player_name", True),
+            )
+            yield await self._card_result(event, owner, user, card)
+        except ACCOUNT_ERRORS as exc:
+            yield event.plain_result(failure("查询战争回响", exc))
 
     async def _sync(self, owner, user, game=None, choice=""):
         async with self._sync_slots:

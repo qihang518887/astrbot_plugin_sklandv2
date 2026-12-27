@@ -687,6 +687,21 @@ class SklandAPI:
             "uid": uid, "targetUserId": user_id, "topicId": topic_id,
         })
 
+    async def get_war_echoes(self, cred: Credential, *, user_id: str, role_id: str,
+                             server_id: str, season_id: str | int | None = None):
+        from pydantic import ValidationError
+
+        from .schemas.endfield.war_echoes import WarEchoes
+
+        query = {"roleId": role_id, "serverId": server_id, "userId": user_id}
+        if season_id is not None:
+            query["seasonId"] = str(season_id)
+        data = await self._game_data(cred, "endfield/card/war-echoes", query)
+        try:
+            return WarEchoes.model_validate(data["warEchoes"])
+        except (KeyError, ValidationError):
+            raise RequestException("战争回响数据异常") from None
+
     async def get_scan(self) -> str:
         """获取扫码登录二维码ID"""
         response = await self._request(

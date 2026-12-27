@@ -260,6 +260,134 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+    def war_fixture(self):
+        self.card_fixtures()
+        model = importlib.import_module(self.views.__package__ + ".schemas.endfield.war_echoes")
+        group = {
+            "name": "第一关",
+            "star": 3,
+            "plusTask": True,
+            "normalDungeon": {"isPass": True, "name": "低难度"},
+            "hardDungeon": {"isPass": True, "name": "中难度"},
+            "cruelDungeon": {
+                "isPass": True,
+                "name": "高难度",
+                "bestRecord": {"passTs": "83.5", "chars": [{"level": 80}]},
+            },
+        }
+        week = {
+            "id": "7",
+            "name": "第七轮",
+            "stars": 9,
+            "allPlusTasks": True,
+            "startTs": "100",
+            "endTs": "500",
+            "dungeonGroups": [group, {"name": "第二关"}],
+        }
+        data = model.WarEchoes.model_validate(
+            {
+                "seasons": [
+                    {
+                        "id": "45",
+                        "name": "新赛季",
+                        "startTs": "501",
+                        "endTs": "4102444800",
+                        "weeks": [{"id": "8", "name": "新轮换"}],
+                    },
+                    {
+                        "id": "19",
+                        "name": "旧赛季",
+                        "startTs": "100",
+                        "endTs": "500",
+                        "stars": 7,
+                        "weeks": [week],
+                    },
+                ],
+                "achieves": [
+                    {"star": 3, "firstPassTs": "1"},
+                    {"star": 2, "firstPassTs": "2"},
+                    {"star": 1, "firstPassTs": "0"},
+                ],
+            }
+        )
+        self.bot.api.get_war_echoes = AsyncMock(return_value=data)
+        return data
+
+    async def test_efwar_relative_season_and_identity(self):
+        await self.add_second()
+        self.war_fixture()
+        self.bot.config["show_player_name"] = False
+        api = self.bot.api.get_war_echoes
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            result = (
+                await replies(self.bot.skland_efwar(event(), "-1", "7", "1:endfield:66:2:12"))
+            )[0]
+            for word in [
+                "旧赛季",
+                "第七轮",
+                "轮换评级：S+",
+                "赛季评级：A",
+                "金荣勋：1",
+                "银荣勋：2",
+                "铜荣勋：2",
+                "高难度",
+                "1分23秒",
+                "尚未通关",
+                "平台用户",
+            ]:
+                self.assertIn(word, result)
+            for word in ["管理员", "低难度", "中难度", "Lv."]:
+                self.assertNotIn(word, result)
+            self.assertEqual([c.kwargs["season_id"] for c in api.await_args_list], [None, "19"])
+            self.assertEqual(
+                api.await_args.kwargs,
+                {"user_id": "101", "role_id": "12", "server_id": "2", "season_id": "19"},
+            )
+            api.reset_mock()
+            text = (
+                await replies(self.bot.skland_efwar(event(), "45", "当前", "2:endfield:66:1:11"))
+            )[0]
+            self.assertIn("本轮暂无关卡记录", text)
+            self.assertEqual(api.await_args.kwargs["season_id"], 45)
+            self.assertEqual(api.await_args.kwargs["user_id"], "202")
+            api.assert_awaited_once()
+
+    async def test_efwar_unbind_before_second_request(self):
+        data = self.war_fixture()
+
+        async def remove(*args, **kwargs):
+            await replies(self.bot.skland_logout(event(), "1", "确认"))
+            return data
+
+        self.bot.api.get_war_echoes.side_effect = remove
+        result = await replies(self.bot.skland_efwar(event(), "-1", "7", "1:endfield:66:2:12"))
+        self.assertIn("登录", result[0])
+        self.bot.api.get_war_echoes.assert_awaited_once()
+
+    async def test_efwar_validation_and_ranges(self):
+        data = self.war_fixture()
+
+        async def ask(s, w):
+            return (await replies(self.bot.skland_efwar(event(), s, w, "1:endfield:66:2:12")))[0]
+
+        for s, w in [("0", ""), ("-", ""), ("abc", ""), ("当前", "-1")]:
+            self.assertIn("正整数", await ask(s, w))
+        self.bot.api.get_war_echoes.assert_not_awaited()
+        self.assertIn("最多可回溯 1", await ask("-2", ""))
+        self.bot.api.get_war_echoes.assert_awaited_once()
+        self.assertIn("可选赛季", await ask("99", ""))
+        self.assertIn("可选轮换", await ask("19", "8"))
+        data.seasons[0].weeks.clear()
+        self.assertIn("暂无轮换", await ask("", ""))
+        data.seasons.clear()
+        self.assertIn("暂无战争回响赛季", await ask("", ""))
+
+    @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
+    async def test_efwar_png(self):
+        self.war_fixture()
+        image = (await replies(self.bot.skland_efwar(event(), "19", "7", "1:endfield:66:2:12")))[0]
+        self.assertEqual(image[:4], b"\x89PNG")
+
     def rogue_fixture(self):
         self.card_fixtures()
         record = {

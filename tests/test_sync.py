@@ -130,6 +130,35 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RequestException):
                 await self.api.get_all_ef_gacha_records("x", "1", "Special")
 
+    async def test_war_echoes_signed_request(self):
+        self.api.get_device_id = AsyncMock(return_value="device")
+        self.api._request = AsyncMock(
+            side_effect=[
+                {"code": 0, "data": {"warEchoes": {"seasons": []}}},
+                {"code": 0, "data": {"warEchoes": {"seasons": "sensitive"}}},
+                {"code": 0, "data": {}},
+            ]
+        )
+
+        async def fetch(season=None):
+            return await self.api.get_war_echoes(
+                Credential("secret", "credential"),
+                user_id="22",
+                role_id="33",
+                server_id="44",
+                season_id=season,
+            )
+
+        self.assertEqual((await fetch()).seasons, [])
+        url = "https://zonai.skland.com/api/v1/game/endfield/card/war-echoes?roleId=33&serverId=44&userId=22"
+        self.assertEqual(self.api._request.await_args.args[1], url)
+        self.assertIn("sign", self.api._request.await_args.kwargs["headers"])
+        for _ in range(2):
+            with self.assertRaises(RequestException) as err:
+                await fetch("19")
+            self.assertNotIn("sensitive", str(err.exception))
+            self.assertEqual(self.api._request.await_args.args[1], url + "&seasonId=19")
+
     async def test_rogue_identity_and_error_response(self):
         self.api.get_device_id = AsyncMock(return_value="device")
         self.api._request = AsyncMock(

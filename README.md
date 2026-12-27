@@ -27,6 +27,7 @@
 | `/sklandarkcard [角色码]` | 博士档案 | 理智、日周任务、主线、剿灭、基建、公招与助战 |
 | `/sklandrogue [主题] [操作] [角色码]` | 集成战略 | 最近与收藏列表、单局详情，支持六个主题 |
 | `/sklandendcard [角色码]` | 管理员档案 | 理智、任务、探索进度、地区及接口返回的前 8 位干员与武器 |
+| `/sklandefwar [赛季] [轮换] [角色码]` | 终末地战争回响 | 赛季与轮换评级、荣勋、最高通关难度及最佳用时 |
 | `/sklanddefault 角色码` | 设置该游戏的默认分析角色 | 仅私聊；用 `ak` 或 `ef` 代替角色码可清除对应默认值 |
 | `/sklandarkgacha [角色码]` | 明日方舟抽卡分析 | 可临时指定角色 |
 | `/sklandendgacha [角色码] [页码]` | 终末地七类抽卡分析 | 默认返回首页，可用 `/sklandendgacha 2` 查看第 2 页 |
@@ -82,6 +83,12 @@
 - `/sklandrogue 界园 6`：查看最近第 6 局的阵容、收藏品与作战数据。
 - `/sklandrogue 当前 收藏`、`/sklandrogue 当前 收藏页2`：查看收藏列表。
 - `/sklandrogue 水月 收藏1`：查看水月主题第 1 条收藏。临时选角请在操作后追加角色码，例如 `/sklandrogue 当前 最近 1:arknights:55:1:55`。
+
+### 战争回响
+
+- `/sklandefwar` 查看当前赛季和轮换；`/sklandefwar -1` 回溯上一赛季，`-2` 回溯两个赛季。回溯按开始时间排序，不假设赛季 ID 连续。
+- `/sklandefwar 19 7` 指定赛季 ID 和轮换 ID（示例，实际以接口为准），不是列表序号。当前赛季的指定轮换也可写作 `/sklandefwar 当前 7`。
+- `/sklandefwar 当前 当前 1:endfield:66:2:12` 临时选角，请替换为自己的角色码。每组只展示已通关的最高难度。高阶荣勋同时计入低阶达成数。
 
 ### 4. 自动签到
 
@@ -147,7 +154,7 @@ playwright install chromium
 
 ## 致谢
 
-- [nonebot-plugin-skland](https://github.com/FrostN0v0/nonebot-plugin-skland) — 原始实现；终末地统计与展示模型基于上游 `9198763`，适配 Pydantic v2 与 AstrBot，原许可见 [LICENSE.nonebot-plugin-skland](LICENSE.nonebot-plugin-skland)。
+- [nonebot-plugin-skland](https://github.com/FrostN0v0/nonebot-plugin-skland) — 原始实现；终末地抽卡与战争回响模型基于上游 `9198763`，适配 Pydantic v2 与 AstrBot，原许可见 [LICENSE.nonebot-plugin-skland](LICENSE.nonebot-plugin-skland)。
 - [AstrBot](https://github.com/Soulter/AstrBot) — 机器人框架
 
 ## 许可

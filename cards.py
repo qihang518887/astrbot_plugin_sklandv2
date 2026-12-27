@@ -36,7 +36,8 @@ class Card:
     endfield: bool = False
 
     def text(self):
-        lines = [f"{self.title} · {self.name} · Lv.{self.level} · {self.server}"]
+        level = f" · Lv.{self.level}" if self.level else ""
+        lines = [f"{self.title} · {self.name}{level} · {self.server}"]
         lines.extend(f"{key}：{value}" for key, value in self.stats)
         lines.extend(f"{key}：{'；'.join(values)}" for key, values in self.sections if values)
         return "\n".join(lines)
