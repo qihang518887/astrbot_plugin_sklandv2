@@ -113,6 +113,8 @@ async def smoke(root: Path):
         assert "仅管理员" in (await command("sklandresources box"))[0]
         assert "参数示例" in (await command("sklandendcard 页0"))[0]
         assert "卡池范围" in (await command("sklandarkgacha 池7-2"))[0]
+        assert "卡池范围" in (await command("sklandendgacha 池0-2"))[0]
+        assert "登录" in (await command("sklandendgacha 1:endfield:66:2:12 池2-4 2"))[0]
         assert "登录" in (await command("sklandarkgacha 1:arknights:55:1:55 池2-7 2"))[0]
         assert "登录" in (await command("sklandendcard 页2 1:endfield:66:2:12"))[0]
         assert "筛选示例" in (await command("sklandbox 潜7"))[0]

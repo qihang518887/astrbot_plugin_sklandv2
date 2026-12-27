@@ -1341,6 +1341,74 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(periods[0].events[0].six_stars[0].pity_count, 2)
         self.assertIsNone(cats["rerun_weapon"].pools[0].rerun_progress.paid_count)
 
+    async def test_ef_range_per_category_and_series(self):
+        self.card_fixtures()
+        bot = self.bot
+        role = "1:endfield:66:1:11"
+        binding = next(self.main.characters(bot.api.get_binding_list.return_value[1:]))
+        records = []
+        for kind, stem in [
+            ("Special", "special"),
+            ("Rerun", "rerun_chr"),
+            ("Weapon", "wepon"),
+            ("Weapon", "rerun_wpn"),
+            ("Joint", "joint"),
+            ("Standard", "standard"),
+            ("Beginner", "beginner"),
+        ]:
+            for n in (1, 2, 3):
+                for version in [1, 2] if stem == "rerun_chr" and n == 2 else [1]:
+                    records.append(
+                        {
+                            "_pool_type": kind,
+                            "_item_type": "weapon" if kind == "Weapon" else "char",
+                            "poolId": f"{stem}_{n}",
+                            "poolName": f"系列{stem}号{n}",
+                            "charId": "c",
+                            "weaponId": "w",
+                            "rarity": 4,
+                            "seqId": len(records),
+                            "poolVersion": version,
+                            "gachaTs": 1700000000000 - n * 1000,
+                        }
+                    )
+        bot.history.fetch = AsyncMock(return_value=[(binding, records)])
+        bot.api.get_ef_gacha_content = AsyncMock(return_value=None)
+
+        async def ask(*args):
+            return (await replies(bot.skland_endgacha(event(), role, *args)))[-1]
+
+        self.assertIn("卡池范围", await ask("池2-1"))
+        bot.history.fetch.assert_not_awaited()
+        with (
+            patch.object(self.views.ef_gacha_pool_data, "load", AsyncMock()),
+            patch.object(
+                self.main.renderer, "render_html", AsyncMock(return_value=None)
+            ) as capture,
+        ):
+            first = await ask("池2-2")
+            self.assertIn("/sklandendgacha 池2-2 2", first)
+            self.assertIn("限定寻访：3 抽", first)
+            self.assertIn("重构寻访：4 抽", first)
+            self.assertIn("垫 4/80", first)
+            texts = [first]
+            count = int(first.splitlines()[0].rsplit("/", 1)[1])
+            for page in range(2, count + 1):
+                texts.append(await ask("池2-2", str(page)))
+            for result in (
+                "\n".join(texts),
+                "\n".join(call.args[0] for call in capture.await_args_list),
+            ):
+                self.assertNotIn("号1", result)
+                self.assertNotIn("号3", result)
+                for row in records:
+                    if row["poolName"].endswith("号2"):
+                        self.assertIn(row["poolName"], result)
+                self.assertIn("第 1 期", result)
+                self.assertIn("第 2 期", result)
+            self.assertIn("没有卡池", await ask("池4-"))
+            self.assertEqual(capture.await_count, count)
+
     async def test_ef_pages(self):
         pages = importlib.import_module(self.views.__package__ + ".ef_pages")
         records = [
@@ -1440,6 +1508,10 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             for word in ("其他服", "其他人", "sensitive-url"):
                 self.assertNotIn(word, text)
             self.assertIn("未更新", await ask("99"))
+            self.assertIn("本地角色", await ask("池-1"))
+            empty = await ask("池2-")
+            self.assertIn("未更新", empty)
+            self.assertIn("没有卡池", empty)
             self.assertIn("失败", (await replies(self.bot.skland_import(event())))[-1])
             load.assert_not_awaited()
             api.get_ef_gacha_content.assert_not_awaited()

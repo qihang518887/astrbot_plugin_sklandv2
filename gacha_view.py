@@ -132,8 +132,10 @@ class GachaView:
             role_id=str(binding.roles[0]["roleId"]),
             server_name=binding.channel_name,
             is_cached=cached,
+            begin=pools.start,
+            limit=pools.stop,
         )
-        return await render_page(view, page)
+        return await render_page(view, page, pools=pools)
 
     async def _apply_ef_pool_info(self, grouped, server_id: str, *, local_only=False):
         """为每个 SPECIAL / WEAPON 卡池补充 UP 角色信息

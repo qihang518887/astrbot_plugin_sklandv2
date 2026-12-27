@@ -79,9 +79,16 @@ def pages(view):
     return result
 
 
-async def render_page(view, page):
-    chunks = pages(view)
+async def render_page(view, page, *, pools=slice(None)):
     prefix = "【未更新 · 本地历史】" if view.is_cached else ""
+    scope = ""
+    if pools.start is not None:
+        span = f"池{pools.start + 1}-{pools.stop or ''}"
+        scope = span + " "
+        prefix += f"【各类{span} · 全历史统计】"
+        if not any(category.pools for category in view.categories):
+            return None, f"{prefix}{view.nickname} · {view.server_name} · 所选范围内没有卡池"
+    chunks = pages(view)
     if not 1 <= page <= len(chunks):
         return None, f"{prefix}{view.nickname} · 共 {len(chunks)} 页，请指定有效页码"
     overview = [(c.title, summary(c)) for c in view.categories] if page == 1 else []
@@ -97,7 +104,7 @@ async def render_page(view, page):
     title = f"{prefix}{view.nickname} · {view.server_name}　{page}/{len(chunks)}"
     note = "方括号为系列出货间隔 · — 表示未知 · 免费抽不计入保底"
     if page < len(chunks):
-        note += f"\n下一页：/sklandendgacha {page + 1}（临时选角请在页码前加角色码）"
+        note += f"\n下一页：/sklandendgacha {scope}{page + 1}（临时选角请把角色码放在命令后的首位）"
     image = await renderer.render_template(
         "ef_pages.html.jinja2",
         {"title": title, "overview": overview, "groups": groups, "note": note},
