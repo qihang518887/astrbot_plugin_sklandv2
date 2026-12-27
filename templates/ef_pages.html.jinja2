@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<style>
+body{background:#171b1f;color:#f4f5f6;margin:0;padding:32px;font:20px/1.55 'Microsoft YaHei',sans-serif;overflow-wrap:anywhere}
+header{color:#ffe154;border-top:6px solid;padding-top:12px;letter-spacing:3px;font-weight:bold}
+h1{font-size:28px;margin:12px 0 22px}main{display:grid;grid-template-columns:160px 1fr;gap:2px}
+main>*{padding:10px;background:#2b3137;font-size:18px}strong{color:#ffe154}
+section{margin:18px 0;border-left:4px solid #ffe154;padding:12px 20px;background:#22282e}
+h2{margin:0;font-size:22px}p,footer{color:#b9c5cc;font-size:17px;margin:6px 0;white-space:pre-line}
+section div{border-top:1px solid #3a444d;padding:6px 0;color:#ffe598}
+</style><body><header>ENDFIELD　/　寻访与武器申领</header><h1>{{ title }}</h1>
+<main>{% for name,value in overview %}<strong>{{ name }}</strong><span>{{ value }}</span>{% endfor %}</main>
+{% for head,info,events in groups %}<section><h2>{{ head }}</h2><p>{{ info }}</p>{% for line in events %}<div>{{ line }}</div>{% endfor %}</section>{% endfor %}
+<footer>{{ note }}</footer></body></html>

@@ -1,0 +1,110 @@
+"""用相同的分页数据生成终末地抽卡图和降级文字。"""
+
+from .filters import format_timestamp_md
+from .render import renderer
+
+
+def known(value):
+    return "—" if value is None else str(value)
+
+
+def summary(cat):
+    avg = "—" if cat.average is None else f"{cat.average:.1f}"
+    pity = f"垫 {known(cat.pity_count)}/{cat.pity_limit}" if cat.pity_label else "各池独立"
+    spook = f"（歪 {known(cat.spook_count)}）" if cat.average_label == "UP平均" else ""
+    return f"{cat.total_pulls} 抽（免 {cat.free_pulls}） · 6★ {cat.six_count}{spook} · {cat.average_label} {avg} · {pity}"
+
+
+def event_line(event):
+    prefix = f"免费 {event.pull_count} 抽" if event.is_free else ""
+    details = []
+    for star in event.six_stars:
+        status = " UP" if star.is_up else " 歪" if star.is_spook else ""
+        interval = "" if event.is_free else f" [{known(star.pity_count)}]"
+        details.append(f"{star.item_name or star.item_id}{status}{interval}")
+        if star.five_stars:
+            details.append(
+                "5★ " + " / ".join(f"{s.item_name or s.item_id}×{s.count}" for s in star.five_stars)
+            )
+    if event.five_stars:
+        details.append(
+            "5★ " + " / ".join(f"{s.item_name or s.item_id}×{s.count}" for s in event.five_stars)
+        )
+    return f"{format_timestamp_md(event.gacha_ts)}　{prefix} {'、'.join(details)}".strip()
+
+
+def pages(view):
+    # 先按完整历史算出各类统计和跨期进度，再按事件分页，续页保留池名及期次。
+    result = [[]]
+    remaining = 17 - len(view.categories)
+    for category in view.categories:
+        for series in category.pools:
+            progress = series.rerun_progress
+            for period in series.periods:
+                head = f"{category.title} / {series.pool.pool_name}"
+                if progress:
+                    head += (
+                        f" · 第 {period.pool_version} 期"
+                        if period.pool_version is not None
+                        else " · 期次未知"
+                    )
+                info = (
+                    f"{period.total_pulls} 抽 · 免费 {period.free_pulls} · 六星 {period.six_count}"
+                )
+                if category.key in ("weapon", "rerun_weapon"):
+                    info += (
+                        f" · 已垫 {known(period.pity_count)}/{period.pity_limit} {period.pity_unit}"
+                    )
+                lines = []
+                if progress and period is series.periods[0]:
+                    lines.append(
+                        f"系列累计 {known(progress.paid_count)} {progress.unit} · 首次 UP 剩余 {known(progress.up_remaining)} · 距{progress.next_reward_name} {known(progress.reward_remaining)}"
+                    )
+                    if progress.free_ten_pulls_unlocked is not None:
+                        lines.append(
+                            f"按累计付费推算已解锁 {progress.free_ten_pulls_unlocked} 次免费十连"
+                        )
+                lines.extend(event_line(event) for event in period.events)
+                start = 0
+                while True:
+                    if remaining < 4:
+                        result.append([])
+                        remaining = 22
+                    part = lines[start : start + remaining - 3]
+                    result[-1].append((head + (" · 续" if start else ""), info, part))
+                    remaining -= 3 + len(part)
+                    start += len(part)
+                    if start >= len(lines):
+                        break
+    return result
+
+
+async def render_page(view, page):
+    chunks = pages(view)
+    if not 1 <= page <= len(chunks):
+        return None, f"{view.nickname} · 共 {len(chunks)} 页，请指定有效页码"
+    overview = [(c.title, summary(c)) for c in view.categories] if page == 1 else []
+    if page == 1:
+        record = view.record
+        overview.append(
+            (
+                "武库配额估算",
+                f"获得 {record.char_arsenal_quota_earned} · 消耗 {record.weapon_arsenal_quota_consumed} · 净值 {record.arsenal_quota_net}",
+            )
+        )
+    groups = chunks[page - 1]
+    title = f"{view.nickname} · {view.server_name}　{page}/{len(chunks)}"
+    note = "方括号为系列出货间隔 · — 表示未知 · 免费抽不计入保底"
+    if page < len(chunks):
+        note += f"\n下一页：/sklandendgacha {page + 1}（临时选角请在页码前加角色码）"
+    image = await renderer.render_template(
+        "ef_pages.html.jinja2",
+        {"title": title, "overview": overview, "groups": groups, "note": note},
+        viewport={"width": 800, "height": 1},
+    )
+    if image:
+        return image, ""
+    lines = [title, *(f"{k}：{v}" for k, v in overview)]
+    for head, info, events in groups:
+        lines.extend([head, info, *events])
+    return None, "\n".join([*lines, note])

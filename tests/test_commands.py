@@ -365,11 +365,76 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("sensitive", msg)
         self.assertEqual(len(await self.bot.accounts.active()), 2)
 
-    def test_independent_pools_do_not_affect_special_pity(self):
-        rows = [{"_pool_type": kind, "rarity": 6} for kind in ("Joint", "Rerun", "Special")]
-        chart, extra = self.bot.view.split_ef_records(rows)
-        self.assertEqual(chart, rows[2:])
-        self.assertEqual(extra, ["联合寻访：1 抽，六星 1 次", "重构寻访：1 抽，六星 1 次"])
+    def ef_view(self, records):
+        model = importlib.import_module(self.views.__package__ + ".schemas.endfield.gacha.view")
+        grouped = self.bot.view._group_ef_records(records)
+        return model.EfGachaView.from_record(grouped, nickname="N", role_id="1", server_name="test")
+
+    def test_seven_categories_and_periods(self):
+        records = []
+        for n, (kind, pid) in enumerate(
+            [
+                ("Special", "special_x"),
+                ("Joint", "joint_x"),
+                ("Rerun", "rerun_chr_a"),
+                ("Weapon", "wepon_1"),
+                ("Weapon", "rerun_wpn_a"),
+                ("Standard", "standard"),
+                ("Beginner", "beginner"),
+            ]
+        ):
+            records.append(
+                {
+                    "_pool_type": kind,
+                    "poolId": pid,
+                    "rarity": 4,
+                    "seqId": n,
+                    "gachaTs": 1700000000000,
+                    "charId": "c",
+                    "weaponId": "w",
+                    "_item_type": "weapon" if kind == "Weapon" else "char",
+                }
+            )
+        records.append(dict(records[0], seqId=8, isFree=True, rarity=6))
+        records.append(dict(records[2], seqId=9, poolVersion=2, rarity=6))
+        cats = {c.key: c for c in self.ef_view(records).categories}
+        self.assertEqual(
+            list(cats),
+            ["special", "rerun", "weapon", "rerun_weapon", "joint", "standard", "beginner"],
+        )
+        self.assertEqual(cats["special"].pity_count, 1)
+        self.assertEqual(cats["special"].free_pulls, 1)
+        self.assertIsNone(cats["special"].average)
+        self.assertEqual(cats["joint"].pity_count, 1)
+        periods = cats["rerun"].pools[0].periods
+        self.assertEqual([p.pool_version for p in periods], [2, None])
+        self.assertEqual(periods[0].events[0].six_stars[0].pity_count, 2)
+        self.assertIsNone(cats["rerun_weapon"].pools[0].rerun_progress.paid_count)
+
+    async def test_ef_pages(self):
+        pages = importlib.import_module(self.views.__package__ + ".ef_pages")
+        records = [
+            {
+                "_pool_type": "Rerun",
+                "poolId": "rerun_chr_x",
+                "charId": "x",
+                "charName": f"角色{i:02d}",
+                "gachaTs": 1700000000000 + i * 1000,
+                "seqId": i,
+                "rarity": 6,
+            }
+            for i in range(42)
+        ]
+        view = self.ef_view(records)
+        chunks = pages.pages(view)
+        self.assertGreater(len(chunks), 1)
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            texts = [(await pages.render_page(view, n + 1))[1] for n in range(len(chunks))]
+            self.assertIn("期次未知", texts[0])
+            self.assertIn("有效页码", (await pages.render_page(view, 99))[1])
+            for i in range(42):
+                self.assertEqual("".join(texts).count(f"角色{i:02d}"), 1)
+        self.assertIn("正整数", (await replies(self.bot.skland_endgacha(event(), "0")))[0])
 
     async def test_import_failure_never_merges(self):
         self.bot.history.fetch = AsyncMock(side_effect=self.main.RequestException("error"))

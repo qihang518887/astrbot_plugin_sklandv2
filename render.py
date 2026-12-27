@@ -148,26 +148,17 @@ async def render_ef_gacha_history(
     start_index: int | None = None,
     end_index: int | None = None,
 ) -> bytes | None:
-    """使用nonebot样式渲染终末地抽卡历史记录"""
-    from .filters import ef_charId_to_avatarUrl, format_timestamp_md
+    """保留单图调用契约，按新模型生成指定范围的首页。"""
+    from .ef_pages import render_page
+    from .schemas.endfield.gacha.view import EfGachaView
 
-    ctx = {
-        "record": record,
-        "character": character,
-        "avatar_url": avatar_url,
-        "start_index": start_index,
-        "end_index": end_index,
-    }
-    flt = {
-        "format_timestamp_md": format_timestamp_md,
-        "ef_charId_to_avatarUrl": ef_charId_to_avatarUrl,
-    }
-    return await renderer.render_template(
-        "ef_gacha.html.jinja2",
-        ctx,
-        filters=flt,
-        viewport={"width": 800, "height": 1},
+    view = EfGachaView.from_record(
+        record, nickname=character["nickname"], role_id=str(character["role_id"]),
+        server_name=character.get("server_name", ""), avatar_url=avatar_url,
+        begin=start_index, limit=end_index,
     )
+    image, _ = await render_page(view, 1)
+    return image
 
 
 renderer = Renderer()

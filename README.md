@@ -28,7 +28,7 @@
 | `/sklandendcard [角色码]` | 管理员档案 | 理智、任务、探索进度、地区及接口返回的前 8 位干员与武器 |
 | `/sklanddefault 角色码` | 设置该游戏的默认分析角色 | 仅私聊；用 `ak` 或 `ef` 代替角色码可清除对应默认值 |
 | `/sklandarkgacha [角色码]` | 明日方舟抽卡分析 | 可临时指定角色 |
-| `/sklandendgacha [角色码]` | 终末地抽卡分析 | 可临时指定角色 |
+| `/sklandendgacha [角色码] [页码]` | 终末地七类抽卡分析 | 默认返回首页，可用 `/sklandendgacha 2` 查看第 2 页 |
 | `/sklandimport [编号]` | 手动导入抽卡记录 | 所选账号的全部角色 |
 | `/sklandgroup` | 群签到订阅 | 开启后自动签到会在群内通知 |
 | `/sklandusers` | 用户统计 | 仅管理员 |
@@ -71,7 +71,7 @@
 /sklandendgacha    # 终末地
 ```
 
-分析时会先同步，再按角色展示合并后的本地历史。终末地联合寻访、重构寻访单独以文字统计，不混入限定池保底。截图不可用时返回抽数。接口失败不会用空结果覆盖历史，可稍后用 `/sklandimport` 重试。
+分析时会先同步，再按角色展示合并后的本地历史。终末地分为限定、重构角色、普通武器、重构武器、联合、基础、启程七类。首页展示累计统计，后续页按完整出货事件续排；临时选角翻页时需再次提供角色码。免费抽不推进或重置付费保底。重构按接口期次分段，未知期次不推算为当前期；系列奖励仅按可见历史估算，不代表实际领取记录。未知数值显示 `—`。截图不可用时终末地返回当前页文字。接口失败不会用空结果覆盖历史，可稍后用 `/sklandimport` 重试。
 
 ### 4. 自动签到
 
@@ -137,7 +137,7 @@ playwright install chromium
 
 ## 致谢
 
-- [nonebot-plugin-skland](https://github.com/GuGuMur/nonebot-plugin-skland) — 原始实现，本插件的模板和 API 逻辑均移植自此项目
+- [nonebot-plugin-skland](https://github.com/FrostN0v0/nonebot-plugin-skland) — 原始实现；终末地统计与展示模型基于上游 `9198763`，适配 Pydantic v2 与 AstrBot，原许可见 [LICENSE.nonebot-plugin-skland](LICENSE.nonebot-plugin-skland)。
 - [AstrBot](https://github.com/Soulter/AstrBot) — 机器人框架
 
 ## 许可

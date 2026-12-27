@@ -21,6 +21,7 @@ class EfGachaPull(BaseModel):
     is_new: bool
     is_free: bool = False
     seq_id: int
+    pool_version: int | None = None
 
 
 class EfGachaGroup(BaseModel):

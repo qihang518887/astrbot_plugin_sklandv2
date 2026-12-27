@@ -96,6 +96,7 @@ async def smoke(root: Path):
         assert "私聊" in (await command("sklanddefault ak", "77"))[0]
         assert "登录" in (await command("sklandarkcard"))[0]
         assert "登录" in (await command("sklandendcard 2:endfield:1:2:3"))[0]
+        assert "正整数" in (await command("sklandendgacha 2:endfield:1:2:3 0"))[0]
         bot.api.get_authorization = AsyncMock(return_value="auth")
         bot.api.get_credential = AsyncMock(return_value=object())
         bot.api.get_binding_list = AsyncMock(return_value=[])
