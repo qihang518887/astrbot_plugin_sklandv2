@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 
 from .accounts import BindingError
-from .cards import Card, beijing_time, label, obj, rows
+from .cards import Card, beijing_time, label, obj, ratio, rows
 from .exception import RequestException
 
 TOPICS = {
@@ -98,6 +98,11 @@ def _lineup(record, key):
     return "、".join(_operator(c) for c in rows(record.get(key)))
 
 
+def _tags(source):
+    names = (tag.get("name") for tag in rows(source.get("tagList")))
+    return "、".join(label(name) for name in names if isinstance(name, str) and name.strip())
+
+
 def _detail(record, items, topic_id):
     stats = [
         (name, label(record.get(key)))
@@ -146,7 +151,7 @@ def _detail(record, items, topic_id):
         totems.append(f"{name} ×{label(entry.get('count'))}")
     if totems:
         sections.append((TOPIC_ITEMS.get(topic_id, "主题道具"), ["、".join(totems)]))
-    tags = "、".join(label(tag.get("name")) for tag in rows(record.get("tagList")))
+    tags = _tags(record)
     if tags:
         sections.append(("行动标签", [tags]))
     return stats, sections
@@ -158,7 +163,16 @@ def _career(history, career):
         ("等级", label(history.get("bpLevel"))),
         ("得分", label(history.get("score"))),
     ]
+    medal = obj(history.get("medal"))
+    counts = {
+        k: medal[k] for k in ("current", "count") if type(medal.get(k)) is int and medal[k] >= 0
+    }
+    if counts:
+        stats.append(("蚀刻章", ratio({"medal": counts}, "medal", total="count")))
     sections = []
+    tags = _tags(history)
+    if tags:
+        sections.append(("主题标签", [tags]))
     chars = _lineup(history, "chars")
     if chars:
         sections.append(("常用干员", [chars]))

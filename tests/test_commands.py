@@ -1430,6 +1430,35 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("招募干员次数：—", text)
             self.assertNotIn("通宝", text)
 
+    async def test_rogue_medals_and_topic_tags(self):
+        history = self.rogue_fixture()["history"]
+        history["records"][0]["tagList"] = [{"name": "本局限定"}]
+        history["tagList"] = [None, {}, {"name": "   "}, {"name": 1}]
+        history["medal"] = {"current": False, "count": -1}
+
+        async def ask(action="生涯"):
+            return (await replies(self.bot.skland_rogue(event(), "当前", action)))[0]
+
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)) as render:
+            self.assertIn("暂无生涯数据", await ask())
+            history["tagList"].extend([{"name": "探索"}, {"name": "远行"}])
+            text = await ask()
+            self.assertIn("主题标签：探索、远行", text)
+            self.assertNotIn("本局限定", text)
+            self.assertNotIn("蚀刻章", text)
+            detail = await ask("1")
+            self.assertIn("行动标签：本局限定", detail)
+            self.assertNotIn("探索", detail)
+            history.clear()
+            for medal, expected in [
+                ({"current": 0, "count": 12}, "0 / 12"),
+                ({"current": 3}, "3 / —"),
+                ({"count": 0}, "— / 0"),
+            ]:
+                history["medal"] = medal
+                self.assertIn("蚀刻章：" + expected, await ask())
+                self.assertIn(expected, render.await_args.args[0])
+
     async def test_rogue_career_independent_of_recent_records(self):
         data = self.rogue_fixture()
         data["topics"] = [{"id": "rogue_5", "isSelected": True}]
@@ -1474,6 +1503,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
     async def test_rogue_png(self):
         history = self.rogue_fixture()["history"]
         history.update(mode="挑战", modeGrade=12, score=0, chars=[{"name": "甲"}])
+        history.update(medal={"current": 6, "count": 12}, tagList=[{"name": "探索"}])
         history["records"][1] = None
         history["favourRecords"][0].update(
             startTs="1699996400",
