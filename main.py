@@ -25,6 +25,7 @@ from .accounts import (
 )
 from .cards import label, load_card
 from .config import configure_resources
+from .data_source import ResourceUpdater
 from .exception import (
     ClientConfigError,
     LoginException,
@@ -67,6 +68,7 @@ HELP = """🎮 森空岛 V2
 /sklandimport · 手动同步抽卡历史
 /sklandgroup · 切换本群签到汇总订阅
 /sklandusers · 用户统计（管理员）
+/sklandresources [all|ak|ef] · 刷新公开卡池资料（管理员）
 绑定后自动签到并同步抽卡，请勿在群内发送令牌。"""
 
 
@@ -83,7 +85,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.11.3")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.12.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -93,6 +95,7 @@ class SklandPluginV2(Star):
         self.accounts = Accounts(self, self.api, config)
         self.history = GachaSync(self.api, StarTools.get_data_dir(PLUGIN_NAME))
         self.view = GachaView(self.api)
+        self.resources = ResourceUpdater(self.view.table)
         self.scheduler = AsyncIOScheduler()
         self._tasks = set()
         self._sync_slots = asyncio.Semaphore(3)
@@ -574,6 +577,13 @@ class SklandPluginV2(Star):
             return
         enabled = await self.accounts.toggle_group(event)
         yield event.plain_result("已订阅本平台每日签到汇总" if enabled else "已取消本群签到通知")
+
+    @filter.command("sklandresources")
+    async def skland_resources(self, event: AstrMessageEvent, game: str = ""):
+        if not event.is_admin():
+            yield event.plain_result("仅管理员可用")
+            return
+        yield event.plain_result(await self.resources.update(game))
 
     @filter.command("sklandusers")
     async def skland_users(self, event: AstrMessageEvent):

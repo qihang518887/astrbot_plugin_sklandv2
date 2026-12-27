@@ -115,6 +115,7 @@ class _Source:
         self.legacy = legacy
         self.parse = parse
         self.due = 0
+        self.status = "尚未加载"
 
     def _decode(self, content):
         return self.parse(json.loads(content))
@@ -140,7 +141,10 @@ class _Source:
             try:
                 await asyncio.to_thread(_publish, self.path, response.content)
             except OSError as exc:
+                self.status = "已更新，仅内存可用（缓存写入失败）"
                 logger.warning("%s 缓存写入失败：%s", self.path.name, type(exc).__name__)
+            else:
+                self.status = "已更新并缓存"
             self.due = monotonic() + REFRESH_SECONDS
             return snapshot
 
@@ -156,7 +160,8 @@ class _Source:
                 except (OSError, ValueError, TypeError, OverflowError):
                     continue
         self.due = monotonic() + RETRY_SECONDS
-        logger.warning("%s 更新失败，%s", self.path.name, "沿用缓存" if current else "暂无可用资料")
+        self.status = "更新失败，沿用缓存" if current else "更新失败，暂无可用资料"
+        logger.warning("%s %s", self.path.name, self.status)
         return current
 
 
@@ -168,8 +173,10 @@ class GachaTableData:
         self._details = _Source(CACHE_DIR / "ark_details.json", _details)
         self._lock = asyncio.Lock()
 
-    async def load(self) -> bool:
+    async def load(self, force: bool = False) -> bool:
         async with self._lock:
+            if force:
+                self.invalidate()
             if monotonic() >= min(self._rules.due, self._details.due):
                 async with _client() as client:
                     self.gacha_table = await self._rules.refresh(
@@ -182,6 +189,12 @@ class GachaTableData:
 
     def invalidate(self):
         self._rules.due = self._details.due = 0
+
+    def report(self):
+        return [
+            f"方舟分类：{self._rules.status}（{len(self.gacha_table)} 池）",
+            f"方舟 UP 详情：{self._details.status}（{len(self.gacha_details)} 池）",
+        ]
 
 
 class EfGachaPoolTableData:
@@ -209,5 +222,30 @@ class EfGachaPoolTableData:
     def invalidate(self):
         self._source.due = 0
 
+    def report(self):
+        return [f"终末地卡池：{self._source.status}（{len(self.pool_table)} 池）"]
+
 
 ef_gacha_pool_data = EfGachaPoolTableData()
+
+
+class ResourceUpdater:
+    """手动更新复用分析使用的表和锁；重复的管理员请求不排队。"""
+
+    def __init__(self, ark):
+        self.tables = {"ak": ark, "ef": ef_gacha_pool_data}
+        self.lock = asyncio.Lock()
+
+    async def update(self, game: str) -> str:
+        key = game.strip().lower() or "all"
+        if key != "all" and key not in self.tables:
+            return "用法：/sklandresources [all|ak|ef]（仅公开卡池资料）"
+        if self.lock.locked():
+            return "卡池资料正在更新，请稍后再试"
+        async with self.lock:
+            lines = []
+            for name, table in self.tables.items():
+                if key in (name, "all"):
+                    await table.load(force=True)
+                    lines.extend(table.report())
+            return "\n".join(lines)

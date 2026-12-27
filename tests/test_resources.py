@@ -54,6 +54,32 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             raise httpx.ConnectError("offline")
         return httpx.Response(200, json=self.responses[url])
 
+    async def test_manual_update_scope_and_concurrency(self):
+        ark = ds.GachaTableData()
+        ef = ds.EfGachaPoolTableData()
+        with patch.object(ds, "ef_gacha_pool_data", ef):
+            updater = ds.ResourceUpdater(ark)
+        self.assertIn("用法", await updater.update("img"))
+        self.assertFalse(self.calls)
+        self.responses[self.end] = {"p": {"pool_name": "new"}}
+        self.responses[self.rules] = {"gachaPoolClient": [{"gachaPoolId": "a", "gachaRuleType": 0}]}
+        report, duplicate = await asyncio.gather(updater.update(""), updater.update("ak"))
+        self.assertIn("正在更新", duplicate)
+        self.assertEqual(self.calls, [self.rules, self.details, self.end])
+        self.assertIn("方舟分类：已更新并缓存（1 池）", report)
+        self.assertIn("UP 详情：更新失败，暂无可用资料", report)
+        self.assertIn("终末地卡池：已更新并缓存", report)
+        self.responses.clear()
+        self.calls.clear()
+        self.assertIn("沿用缓存", await updater.update("AK"))
+        self.assertEqual(self.calls, [self.rules, self.details])
+        self.responses[self.end] = {"q": {"pool_name": "next"}}
+        with patch.object(Path, "replace", side_effect=OSError("private_marker")):
+            report = await updater.update("ef")
+        self.assertIn("仅内存可用", report)
+        self.assertNotIn("private_marker", report)
+        self.assertEqual(ef.get_pool("q").pool_name, "next")
+
     async def test_invalid_proxy_reads_cache_without_direct_request(self):
         self.cache.mkdir()
         self.ef.write_text('{"p":{"pool_name":"cached"}}', encoding="utf-8")

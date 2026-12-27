@@ -99,6 +99,16 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.api.get_binding_list = AsyncMock(return_value=[])
         self.bot.api.do_full_sign_in = AsyncMock(return_value=([], ""))
 
+    async def test_resources_permission_before_update(self):
+        guest = event(group="group")
+        guest.is_admin = lambda: False
+        update = self.bot.resources.update = AsyncMock(return_value="已更新")
+        self.assertEqual(await replies(self.bot.skland_resources(guest)), ["仅管理员可用"])
+        update.assert_not_awaited()
+        self.assertEqual(await replies(self.bot.skland_resources(event(), "ef")), ["已更新"])
+        update.assert_awaited_once_with("ef")
+        self.bot.api.get_authorization.assert_not_awaited()
+
     async def test_private_and_capacity_checks_before_scan(self):
         self.bot.config["max_users"] = 1
         self.bot.api.get_scan = AsyncMock()
