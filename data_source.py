@@ -283,17 +283,20 @@ class OperatorCatalog:
         self.metadata = None
         self.handbook = _Source(CACHE_DIR / "handbook_info_table.json", catalog.handbook)
         self.profiles = {}
+        self.teams = _Source(CACHE_DIR / "handbook_team_table.json", catalog.power_names)
+        self.power_names = {}
         self.lock = asyncio.Lock()
 
     def entries(self):
         return {key: entry for table in self.snapshots.values() for key, entry in table.items()}
 
-    async def load(self, force=False, *, branches=False, gender=False, race=False):
+    async def load(self, force=False, *, branches=False, gender=False, race=False, factions=False):
         branches = branches or gender or race
         async with self.lock:
             if (
                 force
                 or (branches and monotonic() >= self.branches.due)
+                or (factions and monotonic() >= self.teams.due)
                 or any(monotonic() >= src.due for src in self.sources.values())
                 or (
                     (gender or race)
@@ -327,8 +330,18 @@ class OperatorCatalog:
                         self.profiles = await self.handbook.refresh(
                             client, github_sources(urls), self.profiles
                         )
+                    if force or factions:
+                        if force:
+                            self.teams.due = 0
+                        urls = [
+                            url.rsplit("/", 1)[0] + "/handbook_team_table.json"
+                            for url in GITHUB_GACHA_TABLE_URLS
+                        ]
+                        self.power_names = await self.teams.refresh(
+                            client, github_sources(urls), self.power_names
+                        )
             entries = self.entries()
-            if not branches:
+            if not branches and not factions:
                 return entries
             names, profiles = self.metadata or ({}, {})
             for key, entry in entries.items():
@@ -341,6 +354,7 @@ class OperatorCatalog:
                     branch_name=names.get(entry.branch, ""),
                     gender=sex or fallback_sex,
                     races=races or fallback_races,
+                    power_names=tuple(self.power_names.get(pid, "") for pid in entry.power_ids),
                 )
             return entries
 
@@ -359,6 +373,7 @@ class OperatorCatalog:
         ] + [
             f"分支中文名：{self.branches.status}（{len(self.metadata[0]) if self.metadata else 0} 条）",
             f"干员档案：{self.handbook.status}（{len(self.profiles)} 条）",
+            f"阵营表：{self.teams.status}（{len(self.power_names)} 条）",
         ]
 
 

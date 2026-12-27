@@ -29,6 +29,25 @@ class Entry:
     base_id: str = ""
     gender: str = ""
     races: frozenset[str] = frozenset()
+    power_ids: tuple[str, ...] = ()
+    power_names: tuple[str, ...] = ()
+
+
+def power_names(raw):
+    if not isinstance(raw, dict):
+        raise TypeError("阵营表格式异常")
+    names = {}
+    for key, item in raw.items():
+        if not isinstance(item, dict):
+            raise TypeError("阵营条目格式异常")
+        name = item.get("powerName")
+        if name is not None and not isinstance(name, str):
+            raise TypeError("阵营名称格式异常")
+        if name and name.strip():
+            names[key] = name.strip()
+    if not names:
+        raise ValueError("阵营表没有可用名称")
+    return names
 
 
 def gender(value):
@@ -115,6 +134,13 @@ def parse(raw, *, patch=False):
         name = item.get("name")
         branch = item.get("subProfessionId")
         position = item.get("position")
+        power = item.get("mainPower") or item
+        ids = []
+        if isinstance(power, dict):
+            for field in ("nationId", "groupId", "teamId"):
+                value = power.get(field)
+                if isinstance(value, str) and value.strip():
+                    ids.append(value.strip())
         entries[key] = Entry(
             name if isinstance(name, str) and name else key,
             rarity + 1,
@@ -123,6 +149,7 @@ def parse(raw, *, patch=False):
             branch.strip().casefold() if isinstance(branch, str) else "",
             obtainable=not patch and item.get("isNotObtainable") is False,
             base_id=bases.get(key, "") if patch else key,
+            power_ids=tuple(dict.fromkeys(ids)),
         )
     if not entries:
         raise ValueError("没有可用的干员目录条目")

@@ -170,6 +170,27 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fallback["char_2"].gender, "男")
             self.assertEqual(fallback["char_1"].races, {"萨卡兹", "菲林"})
 
+    async def test_power_table_and_legacy_ids(self):
+        base = self.rules.rsplit("/", 1)[0]
+        entry = {"rarity": 5, "profession": "WARRIOR", "nationId": "old"}
+        self.responses[base + "/character_table.json"] = {
+            "char_1": dict(entry, mainPower={"nationId": "a", "groupId": "b", "teamId": "c"}),
+            "char_2": entry,
+        }
+        url = base + "/handbook_team_table.json"
+        self.responses[url] = {"a": {"powerName": "炎"}, "b": {"powerName": "罗德岛"}}
+        catalog = ds.OperatorCatalog()
+        raw = await catalog.load()
+        self.assertNotIn(url, self.calls)
+        self.assertEqual(raw["char_1"].power_ids, ("a", "b", "c"))
+        self.assertEqual(raw["char_2"].power_ids, ("old",))
+        result = await catalog.load(factions=True)
+        self.assertEqual(result["char_1"].power_names, ("炎", "罗德岛", ""))
+        self.assertEqual(self.calls.count(url), 1)
+        self.assertFalse(any("prts" in call or "handbook_info" in call for call in self.calls))
+        self.responses[url] = {"a": {"powerName": []}}
+        self.assertEqual(await ds.OperatorCatalog().load(factions=True), result)
+
     async def test_operator_catalog_cache_and_forms(self):
         updater = ds.ResourceUpdater(ds.GachaTableData())
         base = self.rules.rsplit("/", 1)[0]
@@ -190,7 +211,9 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         entries = await updater.catalog.load()
         self.assertEqual(self.calls[:2], [main, patch_url])
         self.assertTrue(self.calls[2].startswith("https://prts.wiki/api.php?"))
-        self.assertEqual(self.calls[3:], [base + "/handbook_info_table.json"])
+        self.assertEqual(
+            self.calls[3:], [base + "/handbook_info_table.json", base + "/handbook_team_table.json"]
+        )
         self.assertEqual(set(entries), {"char_002", "char_1001"})
         self.assertEqual(entries["char_002"].profession, "术师")
         self.assertEqual(entries["char_1001"].profession, "近卫")

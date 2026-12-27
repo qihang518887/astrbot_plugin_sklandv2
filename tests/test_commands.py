@@ -790,7 +790,9 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.main.renderer, "render_html", AsyncMock(return_value=None)
         ) as capture:
             text = await ask("六星,女,种族：菲林,种族:黎博利")
-            catalog.load.assert_awaited_once_with(branches=False, gender=True, race=True)
+            catalog.load.assert_awaited_once_with(
+                branches=False, gender=True, race=True, factions=False
+            )
             for value in (text, capture.await_args.args[0]):
                 self.assertIn("干员00", value)
                 self.assertIn("萨卡兹", value)
@@ -801,6 +803,52 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("无法判断", await ask("其他"))
             self.assertIn("当前档案未列出", await ask("未持有,女,种族:萨卡兹"))
             self.assertIn("筛选示例", await ask("种族:"))
+
+    async def test_faction_filter_by_name_and_code(self):
+        data = self.roster_fixture()
+        data["chars"] = data["chars"][:3]
+        data["status"]["charCnt"] = 3
+        module = importlib.import_module(self.main.__package__ + ".catalog")
+        catalog = self.bot.resources.catalog
+        catalog.load = AsyncMock(
+            return_value={
+                f"char_{i:02}": module.Entry(
+                    "甲",
+                    6,
+                    "近卫",
+                    obtainable=True,
+                    base_id=f"char_{i:02}",
+                    power_ids=ids,
+                    power_names=names,
+                )
+                for i, (ids, names) in enumerate(
+                    [
+                        (("a", "b", "c"), ("炎", "罗德岛", "作战组")),
+                        (("d",), ("龙门",)),
+                        (("x",), ("",)),
+                        (("b",), ("罗德岛",)),
+                    ]
+                )
+            }
+        )
+
+        async def ask(term):
+            return (await replies(self.bot.skland_box(event(), term)))[0]
+
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            text = await ask("六星,势力:作战组,势力：龙门")
+            self.assertTrue(catalog.load.await_args.kwargs["factions"])
+            for content in (text, capture.await_args.args[0]):
+                self.assertIn("炎/罗德岛/作战组", content)
+                self.assertIn("干员01", content)
+                self.assertNotIn("干员02", content)
+            self.assertIn("资料不足，未参与筛选：1", text)
+            self.assertIn("干员02", await ask("势力:X"))
+            self.assertFalse(catalog.load.await_args.kwargs["factions"])
+            self.assertIn("当前档案未列出", await ask("未持有,势力:罗德岛"))
+            self.assertIn("筛选示例", await ask("势力:"))
 
     async def test_position_and_branch_filters(self):
         data = self.roster_fixture()
@@ -848,12 +896,16 @@ class Commands(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
             text = await ask("六星,近战,分支:领主")
-            catalog.load.assert_awaited_with(branches=True, gender=False, race=False)
+            catalog.load.assert_awaited_with(
+                branches=True, gender=False, race=False, factions=False
+            )
             self.assertIn("干员00 · 6★ 近卫 · 近战位 · 领主", text)
             self.assertIn("资料不足，未参与筛选：1", text)
             self.assertNotIn("干员01", text)
             text = await ask("远程位,分支：CASTER")
-            catalog.load.assert_awaited_with(branches=False, gender=False, race=False)
+            catalog.load.assert_awaited_with(
+                branches=False, gender=False, race=False, factions=False
+            )
             self.assertIn("干员01", text)
             self.assertNotIn("资料不足", text)
             self.assertIn("无法判断", await ask("远程,分支:领主"))

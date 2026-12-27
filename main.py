@@ -61,7 +61,7 @@ HELP = """🎮 森空岛 V2
 /sklandarkcard [角色码] · 方舟博士档案
 /sklandendcard [全部/页2/展示页2] [角色码] · 终末地管理员档案
 /sklandrogue [主题] [最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
-/sklandbox [全部/未持有,六星/分支:领主/女,种族:萨卡兹/名:阿米娅] [页码] [角色码] · 方舟干员
+/sklandbox [全部/未持有,六星/分支:领主/女,种族:萨卡兹/势力:罗德岛/名:阿米娅] [页码] [角色码] · 方舟干员
 /sklandgarrison [最近/页2/编号/收藏/收藏1] [角色码] · 卫戍协议
 /sklandchannel [页2/编号/赞/赞页2/赞1] [角色码] · 罗德岛动态（私聊）
 /sklandefwar [赛季] [轮换] [角色码] · 战争回响，-1 查上一赛季
@@ -88,7 +88,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.20.1")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.21.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -436,7 +436,8 @@ class SklandPluginV2(Star):
             catalog = None
             if query.needs_catalog and data:
                 catalog = await self.resources.catalog.load(
-                    branches=query.needs_branch_name, gender=bool(query.genders), race=bool(query.races)
+                    branches=query.needs_branch_name, gender=bool(query.genders),
+                    race=bool(query.races), factions=query.needs_faction_name,
                 )
             name = (
                 role.nickname

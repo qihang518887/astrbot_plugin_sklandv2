@@ -70,6 +70,7 @@ class Query:
     branches: set[str] = field(default_factory=set)
     genders: set[str] = field(default_factory=set)
     races: set[str] = field(default_factory=set)
+    factions: set[str] = field(default_factory=set)
     name: str = ""
     order: str = ""
     missing: bool = False
@@ -103,6 +104,8 @@ class Query:
                 q.races.update(races(term[3:]))
             elif term in ("不明", "未知", "不公开", "未公开"):
                 q.races.update(races(term))
+            elif re.fullmatch(r"势力[:：][\w·-]{1,48}", term):
+                q.factions.add(term[3:].casefold())
             elif re.fullmatch("精[012]", term):
                 q.phases.add(int(term[-1]))
             elif re.fullmatch("潜[1-6]", term) or term == "满潜":
@@ -128,7 +131,12 @@ class Query:
             or self.branches
             or self.genders
             or self.races
+            or self.factions
         )
+
+    @property
+    def needs_faction_name(self):
+        return any(not faction.isascii() for faction in self.factions)
 
     @property
     def needs_branch_name(self):
@@ -199,6 +207,14 @@ class Query:
                     continue
                 if self.races and entry.races and self.races.isdisjoint(entry.races):
                     continue
+                if self.factions:
+                    powers = entry.power_ids + entry.power_names
+                    if not any(value.casefold() in self.factions for value in powers):
+                        if not entry.power_ids or (
+                            self.needs_faction_name and not all(entry.power_names)
+                        ):
+                            unknown += 1
+                        continue
                 if (
                     self.branches
                     and entry.branch not in self.branches
@@ -224,6 +240,11 @@ class Query:
                     title += f" · {entry.gender}"
                 if self.races:
                     title += " · " + "/".join(sorted(entry.races))
+                if self.factions:
+                    names = entry.power_names or entry.power_ids
+                    title += " · " + "/".join(
+                        name or pid for name, pid in zip(names, entry.power_ids, strict=True)
+                    )
             if op:
                 rank = op.training if self.order == "练度" else (op.gainTime or 0,)
                 detail = op.detail()
