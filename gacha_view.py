@@ -48,7 +48,18 @@ class GachaView:
             "level": level if type(level) is int and level > 0 else None,
         }
 
-    async def render(self, binding, records, cred, name, page=1, *, cached=False, ark_card=None):
+    async def render(
+        self,
+        binding,
+        records,
+        cred,
+        name,
+        page=1,
+        *,
+        cached=False,
+        ark_card=None,
+        pools=slice(None),
+    ):
         if binding.app_code == "arknights":
             from .gacha_utils import GachaRecordItem, group_gacha_records
 
@@ -67,12 +78,19 @@ class GachaView:
                 for r in records
             ]
             grouped = group_gacha_records(items, self.table)
-            pages = (len(grouped.pools) + ARK_PAGE_SIZE - 1) // ARK_PAGE_SIZE
+            total = len(grouped.pools)
+            begin, end, _ = pools.indices(total)
+            if begin >= end:
+                return (
+                    None,
+                    f"{name} · {binding.channel_name} · 共 {total} 个卡池，所选范围内没有卡池",
+                )
+            pages = (end - begin + ARK_PAGE_SIZE - 1) // ARK_PAGE_SIZE
             if not 1 <= page <= pages:
                 return None, f"{name} · {binding.channel_name} · 共 {pages} 页，请指定有效页码"
-            start = (page - 1) * ARK_PAGE_SIZE
-            stop = min(start + ARK_PAGE_SIZE, len(grouped.pools))
-            heading = f"第 {page}/{pages} 页 · 卡池 {start + 1}–{stop} / {len(grouped.pools)}"
+            start = begin + (page - 1) * ARK_PAGE_SIZE
+            stop = min(start + ARK_PAGE_SIZE, end)
+            heading = f"第 {page}/{pages} 页 · 卡池 {start + 1}–{stop} / {total}"
             status = await self._ark_status(binding, cred, ark_card)
             character = {
                 "nickname": name,

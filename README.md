@@ -32,7 +32,7 @@
 | `/sklandendcard [全部/页2/展示页2] [角色码]` | 管理员档案 | 理智、任务、探索进度、地区及干员与武器，每页 8 位 |
 | `/sklandefwar [赛季] [轮换] [角色码]` | 终末地战争回响 | 赛季与轮换评级、荣勋、最高通关难度及最佳用时 |
 | `/sklanddefault 角色码` | 设置该游戏的默认分析角色 | 仅私聊；用 `ak` 或 `ef` 代替角色码可清除对应默认值 |
-| `/sklandarkgacha [角色码] [页码]` | 明日方舟抽卡分析 | 每页 5 个卡池，支持临时选角 |
+| `/sklandarkgacha [角色码] [池2-7] [页码]` | 明日方舟抽卡分析 | 每页 5 个卡池，支持临时选角和区间内翻页 |
 | `/sklandendgacha [角色码] [页码]` | 终末地七类抽卡分析 | 默认返回首页，可用 `/sklandendgacha 2` 查看第 2 页 |
 | `/sklandimport [编号]` | 手动导入抽卡记录 | 所选账号的全部角色 |
 | `/sklandgroup` | 群签到订阅 | 开启后自动签到会在群内通知 |
@@ -91,6 +91,9 @@
 ```
 /sklandarkgacha    # 明日方舟
 /sklandarkgacha 2  # 方舟第 6 至 10 个卡池
+/sklandarkgacha 池2-7 2  # 第 2 至 7 池中的第 2 页，只显示第 7 池
+/sklandarkgacha 池-3  # 前 3 池；池6- 表示从第 6 池开始
+/sklandarkgacha 1:arknights:55:1:55 池3-5  # 编号从 1 开始，含首尾，累计统计仍按全部历史计算
 /sklandarkgacha 1:arknights:55:1:55 2  # 换成自己的角色码
 /sklandendgacha    # 终末地
 ```

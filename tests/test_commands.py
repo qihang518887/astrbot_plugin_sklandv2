@@ -1627,6 +1627,63 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         rows[1]["rarity"] = 4
         self.assertIsNone((await group()).up_rate)
 
+    async def test_ark_pool_range_preserves_totals(self):
+        self.card_fixtures()
+        bot = self.bot
+        binding = bot.api.get_binding_list.return_value[0]
+        role = "1:arknights:55:1:55"
+        bot.view.table.load = AsyncMock()
+        bot.view.table.gacha_table = [
+            {"gachaPoolId": str(i), "openTime": 100 - i, "gachaRuleType": 4} for i in range(1, 10)
+        ]
+        rows = [
+            {
+                "poolId": str(i),
+                "poolName": f"范围池{i}",
+                "charId": "c",
+                "charName": "甲",
+                "rarity": 5,
+                "pos": 1,
+                "gachaTs": str(1700000000000 + i * 1000),
+            }
+            for i in range(1, 10)
+        ]
+        bot.history.fetch = AsyncMock(return_value=[(binding, rows)])
+
+        async def ask(*args):
+            return (await replies(bot.skland_arkgacha(event(), *args)))[-1]
+
+        for span in ("池0-3", "池8-3", "池-", "池a-2", "池1-9999999"):
+            self.assertIn("卡池范围", await ask(span))
+        self.assertIn("正整数", await ask("池1-3", "0"))
+        self.assertIn("页码应放在", await ask("2", "池2-7"))
+        bot.history.fetch.assert_not_awaited()
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            self.assertIn("共 9 个卡池", await ask("池10-"))
+            self.assertIn("共 2 页", await ask("池2-7", "3"))
+            bot.api.get_ark_avatar.assert_not_awaited()
+            capture.assert_not_awaited()
+            first = await ask("池2-7")
+            self.assertIn("卡池 2–6 / 9", first)
+            self.assertNotIn("范围池1", first)
+            second = await ask(role, "池2-7", "2")
+            self.assertIn("累计 9 抽 · 六星 9", second)
+            self.assertIn("#7 范围池7", second)
+            for text in (second, capture.await_args.args[0]):
+                self.assertIn("第 2/2 页 · 卡池 7–7 / 9", text)
+                self.assertIn("范围池7", text)
+                self.assertNotIn("范围池6", text)
+                self.assertNotIn("范围池8", text)
+            for span, expected in (
+                ("池-3", "1–3"),
+                ("池8-", "8–9"),
+                ("池9-99", "9–9"),
+                ("池4-4", "4–4"),
+            ):
+                self.assertIn(f"卡池 {expected} / 9", await ask(span))
+
     async def test_ark_pool_pages(self):
         self.card_fixtures()
         binding = self.bot.api.get_binding_list.return_value[0]
