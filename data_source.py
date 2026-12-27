@@ -1,11 +1,10 @@
 """游戏数据加载与管理"""
 import json
 import logging
-from pathlib import Path
 
 import httpx
 
-from .exception import RequestException
+from .config import CACHE_DIR, PLUGIN_DIR, github_sources
 
 logger = logging.getLogger("skland_data_source")
 
@@ -25,10 +24,7 @@ EF_GACHA_POOL_TABLE_URLS = [
     "https://raw.githubusercontent.com/FrostN0v0/EndfieldGachaPoolTable/master/GachaPoolTable.json",
 ]
 
-# 缓存目录（与插件同目录）
-_PLUGIN_DIR = Path(__file__).resolve().parent
-_CACHE_DIR = _PLUGIN_DIR / ".cache"
-EF_POOL_CACHE_FILE = _CACHE_DIR / "ef_gacha_pool_table.json"
+EF_POOL_CACHE_FILE = CACHE_DIR / "ef_gacha_pool_table.json"
 
 
 class GachaTableData:
@@ -52,12 +48,14 @@ class GachaTableData:
             async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
                 # 1. 从 GitHub 获取卡池元数据 (gachaRuleType, openTime, endTime)
                 gh_success = False
-                for url in GITHUB_GACHA_TABLE_URLS:
+                for url in github_sources(GITHUB_GACHA_TABLE_URLS):
                     try:
                         resp_gh = await client.get(url)
                         resp_gh.raise_for_status()
                         gh_data = resp_gh.json()
                         gh_pools = gh_data.get("gachaPoolClient", [])
+                        if not gh_pools:
+                            continue
                         self.gacha_table = []
                         for item in gh_pools:
                             self.gacha_table.append({
@@ -67,11 +65,11 @@ class GachaTableData:
                                 "endTime": item.get("endTime", 0),
                                 "gachaRuleType": item.get("gachaRuleType", 0),
                             })
-                        logger.info(f"GitHub 卡池元数据加载成功: {len(self.gacha_table)} 个卡池 (from {url[:40]}...)")
+                        logger.info(f"GitHub 卡池元数据加载成功: {len(self.gacha_table)} 个卡池")
                         gh_success = True
                         break
-                    except Exception as e:
-                        logger.debug(f"GitHub 镜像 {url[:50]} 失败: {e}")
+                    except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
+                        logger.debug("GitHub 卡池镜像加载失败: %s", type(e).__name__)
                         continue
 
                 if not gh_success:
@@ -86,20 +84,20 @@ class GachaTableData:
                     prts_pools = prts_data.get("gachaPoolClient", [])
                     self.gacha_details = []
                     for item in prts_pools:
-                        if "gachaPoolDetail" in item and item["gachaPoolDetail"]:
+                        if item.get("gachaPoolDetail"):
                             self.gacha_details.append({
                                 "gachaPoolId": item.get("gachaPoolId", ""),
                                 "gachaPoolDetail": item.get("gachaPoolDetail", {}),
                             })
                     logger.info(f"PRTS UP角色详情加载成功: {len(self.gacha_details)} 个卡池")
-                except Exception as e:
-                    logger.warning(f"PRTS UP角色详情获取失败: {e}")
+                except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
+                    logger.warning("PRTS UP角色详情获取失败: %s", type(e).__name__)
                     self.gacha_details = []
 
                 self._loaded = bool(self.gacha_table or self.gacha_details)
                 return self._loaded
-        except Exception as e:
-            logger.warning(f"卡池数据加载失败: {e}")
+        except (httpx.HTTPError, OSError) as e:
+            logger.warning("卡池数据加载失败: %s", type(e).__name__)
             return False
 
     def invalidate(self):
@@ -114,7 +112,7 @@ class EfGachaPoolTableData:
 
     从 GitHub 仓库 FrostN0v0/EndfieldGachaPoolTable 拉取 GachaPoolTable.json，
     解析为 dict[str, EfGachaContentPool]，提供按 pool_id 查询卡池 UP 信息的能力。
-    每次调用 load() 都尝试拉取最新数据，失败时使用本地缓存。
+    首次或强制加载时尝试拉取最新数据，失败时使用本地缓存。
     """
 
     def __init__(self) -> None:
@@ -136,7 +134,7 @@ class EfGachaPoolTableData:
         # 尝试从镜像下载最新数据
         downloaded = False
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            for url in EF_GACHA_POOL_TABLE_URLS:
+            for url in github_sources(EF_GACHA_POOL_TABLE_URLS):
                 try:
                     resp = await client.get(url)
                     resp.raise_for_status()
@@ -146,24 +144,27 @@ class EfGachaPoolTableData:
                     self._parse(raw)
                     self._save_cache(resp.content)
                     logger.info(
-                        f"终末地卡池数据下载成功: {len(self.pool_table)} 个卡池 (from {url[:40]}...)"
+                        f"终末地卡池数据下载成功: {len(self.pool_table)} 个卡池"
                     )
                     downloaded = True
                     break
-                except Exception as e:
-                    logger.debug(f"终末地卡池镜像 {url[:50]} 失败: {e}")
+                except (httpx.HTTPError, ValueError, TypeError) as e:
+                    logger.debug("终末地卡池镜像加载失败: %s", type(e).__name__)
                     continue
 
         # 下载失败时回退到本地缓存
         if not downloaded:
-            if EF_POOL_CACHE_FILE.exists():
+            cache = EF_POOL_CACHE_FILE
+            if not cache.is_file():
+                cache = PLUGIN_DIR / ".cache" / EF_POOL_CACHE_FILE.name
+            if cache.is_file():
                 try:
-                    raw = json.loads(EF_POOL_CACHE_FILE.read_text(encoding="utf-8"))
+                    raw = json.loads(cache.read_text(encoding="utf-8"))
                     self._parse(raw)
                     logger.warning(
                         f"终末地卡池数据下载失败，使用本地缓存: {len(self.pool_table)} 个卡池"
                     )
-                except Exception as e:
+                except (OSError, ValueError, TypeError, AttributeError) as e:
                     logger.warning(f"终末地卡池缓存加载失败: {e}")
                     return False
             else:
@@ -183,17 +184,21 @@ class EfGachaPoolTableData:
                 continue
             try:
                 pools[pool_id] = EfGachaContentPool(**data)
-            except Exception as e:
+            except (ValueError, TypeError) as e:
                 logger.debug(f"解析卡池 {pool_id} 失败: {e}")
                 continue
+        if not pools:
+            raise ValueError("卡池表无有效数据")
         self.pool_table = pools
 
     def _save_cache(self, content: bytes) -> None:
         """保存原始 JSON 到缓存文件"""
         try:
-            _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            EF_POOL_CACHE_FILE.write_bytes(content)
-        except Exception as e:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            pending = EF_POOL_CACHE_FILE.with_suffix(".tmp")
+            pending.write_bytes(content)
+            pending.replace(EF_POOL_CACHE_FILE)
+        except OSError as e:
             logger.debug(f"终末地卡池缓存保存失败: {e}")
 
     def get_pool(self, pool_id: str):

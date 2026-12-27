@@ -13,11 +13,26 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlparse
-from dataclasses import dataclass
 
 import httpx
+
+from .exception import LoginException, RequestException, UnauthorizedException
+
+
+class _PrivateRequestFilter(logging.Filter):
+    """HTTPX 记录请求 URL，底层 DEBUG 日志还会记录 Set-Cookie。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not any(marker in message for marker in (
+            "ef-webview.hypergryph.com/api/record/",
+            "as.hypergryph.com/general/v1/scan_status",
+            "zonai.skland.com/api/v1/game/arknights/rogue",
+            "ak-user-center=",
+        ))
+
 
 logger = logging.getLogger("skland_api")
 try:
@@ -94,6 +109,7 @@ class SignInResult:
     channel: str
     awards: list[str] = field(default_factory=list)
     error: str = ""
+    role_key: str = ""
 
 
 @dataclass
@@ -106,6 +122,11 @@ class UserBinding:
     game_id: int
     channel_master_id: str = ""
     roles: list[dict] = field(default_factory=list)
+
+    def role_key(self, role: dict | None = None) -> str:
+        role = role or {}
+        server = role.get("serverId", self.channel_master_id)
+        return f"{self.app_code}:{self.uid}:{server}:{role.get('roleId') or self.uid}"
 
 
 @dataclass
@@ -131,7 +152,6 @@ class ArkCard:
 @dataclass
 class EndfieldCard:
     """终末地角色卡片数据"""
-    pass
 
 
 class SklandAPI:
@@ -141,24 +161,23 @@ class SklandAPI:
         self.max_retries = max_retries
         self._client: httpx.AsyncClient | None = None
         self._did: str | None = None
-
-    def _is_signed_today(self, result: SignInResult) -> bool:
-        if result.success:
-            return True
-        error = result.error.lower() if result.error else ""
-        return any(keyword in error for keyword in [
-            "已签到", "请勿重复", "重复签到", "already", "签到过", "今日已"
-        ])
+        self._log_filter = _PrivateRequestFilter()
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=30.0)
+            for name in ("httpx", "httpcore.http11"):
+                logging.getLogger(name).addFilter(self._log_filter)
         return self._client
 
     async def close(self):
         if self._client:
-            await self._client.aclose()
-            self._client = None
+            try:
+                await self._client.aclose()
+            finally:
+                self._client = None
+                for name in ("httpx", "httpcore.http11"):
+                    logging.getLogger(name).removeFilter(self._log_filter)
 
     async def _request(
         self,
@@ -166,23 +185,30 @@ class SklandAPI:
         url: str,
         headers: dict | None = None,
         json_data: dict | None = None,
+        *,
+        params: dict | None = None,
     ) -> dict:
         client = await self._get_client()
-        last_error = None
 
         for attempt in range(1, self.max_retries + 1):
             try:
                 if method.upper() == "GET":
-                    resp = await client.get(url, headers=headers)
+                    resp = await client.get(url, headers=headers, params=params)
                 else:
                     resp = await client.post(url, headers=headers, json=json_data)
-                return resp.json()
-            except Exception as e:
-                last_error = e
+                if resp.status_code != 200:
+                    raise RequestException(f"接口请求失败（HTTP {resp.status_code}）")
+                payload = resp.json()
+                if not isinstance(payload, dict):
+                    raise RequestException("接口响应格式异常")
+                return payload
+            except ValueError:
+                raise RequestException("接口响应解析失败") from None
+            except httpx.HTTPError:
                 if attempt < self.max_retries:
                     await self._sleep(1)
 
-        raise last_error or Exception(f"Request failed after {self.max_retries} attempts")
+        raise RequestException("网络请求失败，请稍后重试")
 
     async def _sleep(self, seconds: float):
         import asyncio
@@ -299,7 +325,7 @@ class SklandAPI:
         )
 
         if response.get("code") != 1100:
-            raise Exception(f"Device ID generation failed: {response}")
+            raise RequestException("获取设备标识失败")
 
         self._did = f"B{response['detail']['deviceId']}"
         return self._did
@@ -343,7 +369,7 @@ class SklandAPI:
         )
 
         if response.get("status") != 0:
-            raise Exception(f"Authorization failed: {response.get('message', 'Unknown error')}")
+            raise LoginException("账号授权失败，请重新登录")
 
         return response["data"]["code"]
 
@@ -359,7 +385,7 @@ class SklandAPI:
         )
 
         if response.get("code") != 0:
-            raise Exception(f"Credential failed: {response.get('message', 'Unknown error')}")
+            raise UnauthorizedException("获取登录凭证失败")
 
         data = response["data"]
         return Credential(token=data["token"], cred=data["cred"])
@@ -398,8 +424,8 @@ class SklandAPI:
         if response.get("code") != 0:
             msg = response.get("message", "Unknown error")
             if msg == "用户未登录":
-                raise Exception("用户登录已过期，请重新登录")
-            raise Exception(f"获取绑定列表失败: {msg}")
+                raise LoginException("用户登录已过期，请重新登录")
+            raise RequestException("获取绑定列表失败")
 
         bindings = []
         for item in response.get("data", {}).get("list", []):
@@ -409,8 +435,8 @@ class SklandAPI:
 
             for binding in item.get("bindingList", []):
                 # server_id: 优先从 roles[0].serverId 取，否则用 channelMasterId
-                roles = binding.get("roles", [])
-                if roles and roles[0].get("serverId"):
+                roles = binding.get("roles") or []
+                if app_code == "endfield" and roles and roles[0].get("serverId"):
                     channel_master_id = roles[0]["serverId"]
                 else:
                     channel_master_id = binding.get("channelMasterId", "")
@@ -442,11 +468,10 @@ class SklandAPI:
             json_data={"gameId": binding.game_id, "uid": binding.uid},
         )
 
-        logger.info(f"[明日方舟] {binding.nickname} sign-in response: {json.dumps(response, ensure_ascii=False)}")
-
         if response.get("code") != 0:
             return SignInResult(
                 success=False,
+                role_key=binding.role_key(),
                 game="明日方舟",
                 nickname=binding.nickname,
                 channel=binding.channel_name,
@@ -461,6 +486,7 @@ class SklandAPI:
 
         return SignInResult(
             success=True,
+            role_key=binding.role_key(),
             game="明日方舟",
             nickname=binding.nickname,
             channel=binding.channel_name,
@@ -475,6 +501,7 @@ class SklandAPI:
             return [
                 SignInResult(
                     success=False,
+                    role_key=binding.role_key(),
                     game="终末地",
                     nickname=binding.nickname,
                     channel=binding.channel_name,
@@ -496,16 +523,16 @@ class SklandAPI:
             headers["referer"] = "https://game.skland.com/"
             headers["origin"] = "https://game.skland.com/"
 
-            client = await self._get_client()
-            resp = await client.post(url, headers=headers)
-            response = resp.json()
-
-            logger.info(f"[终末地] {role_nickname} sign-in response: {json.dumps(response, ensure_ascii=False)}")
+            try:
+                response = await self._request("POST", url, headers=headers)
+            except RequestException:
+                response = {"message": "签到请求失败"}
 
             if response.get("code") != 0:
                 results.append(
                     SignInResult(
                         success=False,
+                        role_key=binding.role_key(role),
                         game="终末地",
                         nickname=role_nickname,
                         channel=binding.channel_name,
@@ -529,6 +556,7 @@ class SklandAPI:
             results.append(
                 SignInResult(
                     success=True,
+                    role_key=binding.role_key(role),
                     game="终末地",
                     nickname=role_nickname,
                     channel=binding.channel_name,
@@ -538,10 +566,14 @@ class SklandAPI:
 
         return results
 
-    async def do_full_sign_in(self, user_token: str) -> tuple[list[SignInResult], str]:
-        auth_code = await self.get_authorization(user_token)
-        cred = await self.get_credential(auth_code)
-        bindings = await self.get_binding_list(cred)
+    async def do_full_sign_in(
+        self, user_token: str, *, cred: Credential | None = None,
+        bindings: list[UserBinding] | None = None,
+    ) -> tuple[list[SignInResult], str]:
+        if cred is None:
+            cred = await self.get_credential(await self.get_authorization(user_token))
+        if bindings is None:
+            bindings = await self.get_binding_list(cred)
 
         if not bindings:
             return [], ""
@@ -551,7 +583,13 @@ class SklandAPI:
 
         for binding in bindings:
             if binding.app_code == "arknights":
-                result = await self.sign_arknights(cred, binding)
+                try:
+                    result = await self.sign_arknights(cred, binding)
+                except RequestException:
+                    result = SignInResult(
+                        False, "明日方舟", binding.nickname, binding.channel_name,
+                        error="签到请求失败", role_key=binding.role_key(),
+                    )
                 results.append(result)
             elif binding.app_code == "endfield":
                 endfield_results = await self.sign_endfield(cred, binding)
@@ -559,23 +597,7 @@ class SklandAPI:
 
         return results, nickname
 
-    async def check_sign_in_status(self, user_token: str) -> tuple[dict[str, bool], str]:
-        try:
-            results, nickname = await self.do_full_sign_in(user_token)
-
-            status = {"arknights": False, "endfield": False}
-
-            for r in results:
-                if r.game == "明日方舟":
-                    status["arknights"] = self._is_signed_today(r)
-                elif r.game == "终末地":
-                    status["endfield"] = self._is_signed_today(r)
-
-            return status, nickname
-        except Exception:
-            return {"arknights": False, "endfield": False}, ""
-
-    async def get_ark_card(self, cred: Credential, uid: str) -> Optional[dict]:
+    async def get_ark_card(self, cred: Credential, uid: str) -> dict | None:
         """获取明日方舟角色卡片信息"""
         did = await self.get_device_id()
         url = f"https://zonai.skland.com/api/v1/game/player/info?uid={uid}"
@@ -584,14 +606,14 @@ class SklandAPI:
         try:
             response = await self._request("GET", url, headers=headers)
             if response.get("code") != 0:
-                logger.error(f"获取角色卡片失败: {response.get('message')}")
+                logger.warning("获取角色卡片失败")
                 return None
             return response.get("data")
-        except Exception as e:
-            logger.error(f"获取角色卡片失败: {e}")
+        except RequestException:
+            logger.warning("获取角色卡片请求失败")
             return None
 
-    async def get_endfield_card(self, cred: Credential, role_id: str, server_id: str, user_id: str) -> Optional[dict]:
+    async def get_endfield_card(self, cred: Credential, role_id: str, server_id: str, user_id: str) -> dict | None:
         """获取终末地角色卡片信息"""
         did = await self.get_device_id()
         url = f"https://zonai.skland.com/web/v1/game/endfield/card/detail?roleId={role_id}&serverId={server_id}&userId={user_id}"
@@ -600,14 +622,14 @@ class SklandAPI:
         try:
             response = await self._request("GET", url, headers=headers)
             if response.get("code") != 0:
-                logger.error(f"获取终末地卡片失败: {response.get('message')}")
+                logger.warning("获取终末地卡片失败")
                 return None
             return response.get("data", {}).get("detail")
-        except Exception as e:
-            logger.error(f"获取终末地卡片失败: {e}")
+        except RequestException:
+            logger.warning("获取终末地卡片请求失败")
             return None
 
-    async def get_ef_gacha_content(self, pool_id: str, server_id: str) -> Optional[dict]:
+    async def get_ef_gacha_content(self, pool_id: str, server_id: str) -> dict | None:
         """获取终末地卡池内容（UP角色信息）
 
         当本地 GachaPoolTable 数据没有该卡池时使用此 API 兜底。
@@ -626,18 +648,16 @@ class SklandAPI:
             "lang": "zh-cn",
         }
         try:
-            client = await self._get_client()
-            response = await client.get(url, params=params)
-            data = response.json()
+            data = await self._request("GET", url, params=params)
             if data.get("code") != 0:
-                logger.warning(f"获取终末地卡池内容失败: {data.get('message')}")
+                logger.warning("获取终末地卡池内容失败")
                 return None
             return data.get("data")
-        except Exception as e:
-            logger.warning(f"获取终末地卡池内容失败 ({pool_id}): {e}")
+        except RequestException:
+            logger.warning("获取终末地卡池内容请求失败")
             return None
 
-    async def get_rogue_data(self, cred: Credential, uid: str, topic_id: str) -> Optional[dict]:
+    async def get_rogue_data(self, cred: Credential, uid: str, topic_id: str) -> dict | None:
         """获取肉鸽数据"""
         did = await self.get_device_id()
         url = f"https://zonai.skland.com/api/v1/game/arknights/rogue?uid={uid}&targetUserId={cred.token}&topicId={topic_id}"
@@ -646,16 +666,12 @@ class SklandAPI:
         try:
             response = await self._request("GET", url, headers=headers)
             if response.get("code") != 0:
-                logger.error(f"获取肉鸽数据失败: {response.get('message')}")
+                logger.warning("获取肉鸽数据失败")
                 return None
             return response.get("data")
-        except Exception as e:
-            logger.error(f"获取肉鸽数据失败: {e}")
+        except RequestException:
+            logger.warning("获取肉鸽数据请求失败")
             return None
-
-    async def get_gacha_record(self, uid: str, category: str, size: int = 100) -> Optional[dict]:
-        """获取明日方舟抽卡记录（需要额外认证）"""
-        return {"error": "抽卡记录功能需要额外配置，请查看文档"}
 
     async def get_scan(self) -> str:
         """获取扫码登录二维码ID"""
@@ -665,17 +681,15 @@ class SklandAPI:
             json_data={"appCode": "4ca99fa6b56cc2ba"},
         )
         if response.get("status") != 0:
-            raise Exception(f"获取二维码失败: {response.get('msg')}")
+            raise RequestException("获取二维码失败")
         return response["data"]["scanId"]
 
-    async def get_scan_status(self, scan_id: str) -> Optional[str]:
+    async def get_scan_status(self, scan_id: str) -> str | None:
         """检查扫码状态"""
-        client = await self._get_client()
-        response = await client.get(
-            "https://as.hypergryph.com/general/v1/scan_status",
+        data = await self._request(
+            "GET", "https://as.hypergryph.com/general/v1/scan_status",
             params={"scanId": scan_id},
         )
-        data = response.json()
         if data.get("status") != 0:
             return None
         return data["data"].get("scanCode")
@@ -688,7 +702,7 @@ class SklandAPI:
             json_data={"scanCode": scan_code},
         )
         if response.get("status") != 0:
-            raise Exception(f"获取token失败: {response.get('msg')}")
+            raise LoginException("扫码授权失败")
         return response["data"]["token"]
 
     async def get_grant_code(self, token: str, token_type: int = 0) -> str:
@@ -701,7 +715,7 @@ class SklandAPI:
             json_data={"appCode": app_code, "token": token, "type": token_type},
         )
         if response.get("status") != 0:
-            raise Exception(f"获取授权码失败: {response.get('msg', response.get('message', '未知错误'))}")
+            raise LoginException("获取授权码失败")
         return response["data"]["code"] if token_type == 0 else response["data"]["token"]
 
     async def get_role_token(self, uid: str, grant_code: str) -> str:
@@ -712,47 +726,54 @@ class SklandAPI:
             headers={"User-Agent": USER_AGENT, "content-type": "application/json"},
             json_data={"uid": uid, "token": grant_code},
         )
-        logger.debug(f"get_role_token response: {json.dumps(response, ensure_ascii=False)}")
-        if response.get("code") != 0 and response.get("status") != 0:
-            raise Exception(f"获取角色Token失败: {response.get('message', response.get('msg', '未知错误'))}")
-        return response.get("data", {}).get("token") or response.get("data", {}).get("roleToken", "")
+        data = response.get("data") or {}
+        token = data.get("token") or data.get("roleToken")
+        if response.get("code", 0) != 0 or response.get("status", 0) != 0 or not token:
+            raise UnauthorizedException("获取角色授权失败")
+        return token
 
     async def get_ak_cookie(self, role_token: str) -> str:
         """获取明日方舟官网cookie (ak-user-center)"""
-        client = await self._get_client()
-        response = await client.post(
-            "https://ak.hypergryph.com/user/api/role/login",
-            headers={"content-type": "application/json", "accept": "application/json"},
-            json={"token": role_token},
-        )
-        logger.debug(f"get_ak_cookie status: {response.status_code}")
-        if response.status_code == 200:
-            cookie = response.cookies.get("ak-user-center")
-            if cookie:
-                logger.debug(f"get_ak_cookie got cookie: {cookie}")
-                return cookie
-        response_data = response.json()
-        logger.debug(f"get_ak_cookie full response: {json.dumps(response_data, ensure_ascii=False)}")
-        return ""
+        # 登录响应会设置 Cookie，不应写入多账号共用的客户端。
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    "https://ak.hypergryph.com/user/api/role/login",
+                    json={"token": role_token},
+                )
+        except httpx.HTTPError:
+            raise RequestException("明日方舟登录请求失败") from None
+        cookie = response.cookies.get("ak-user-center")
+        try:
+            payload = response.json()
+        except ValueError:
+            raise RequestException("明日方舟登录响应异常") from None
+        if (response.status_code != 200 or not cookie or not isinstance(payload, dict)
+                or payload.get("status", 0) != 0 or payload.get("code", 0) != 0):
+            raise UnauthorizedException("明日方舟角色授权失败")
+        return cookie
 
-    async def get_gacha_categories(self, uid: str, role_token: str, access_token: str, ak_cookie: str) -> list:
-        """获取抽卡类别"""
-        url = f"https://ak.hypergryph.com/user/api/inquiry/gacha/cate?uid={uid}"
-        client = await self._get_client()
-        response = await client.get(
-            url,
+    async def _ark_gacha(self, path, params, role_token, access_token, ak_cookie):
+        response = await self._request(
+            "GET", f"https://ak.hypergryph.com/user/api/inquiry/gacha/{path}",
+            params=params,
             headers={
                 "User-Agent": USER_AGENT,
                 "X-Account-Token": access_token,
                 "X-Role-Token": role_token,
+                "Cookie": f"ak-user-center={ak_cookie}",
             },
-            cookies={"ak-user-center": ak_cookie} if ak_cookie else {},
         )
-        if response.status_code == 200:
-            data = response.json()
-            if data.get("code") == 0:
-                return data.get("data", [])
-        return []
+        if response.get("code") != 0:
+            raise RequestException("获取明日方舟抽卡数据失败")
+        return response.get("data")
+
+    async def get_gacha_categories(self, uid: str, role_token: str, access_token: str, ak_cookie: str) -> list:
+        """获取抽卡类别"""
+        categories = await self._ark_gacha("cate", {"uid": uid}, role_token, access_token, ak_cookie)
+        if not isinstance(categories, list):
+            raise RequestException("抽卡分类格式异常")
+        return categories
 
     async def get_gacha_history(
         self,
@@ -762,11 +783,10 @@ class SklandAPI:
         ak_cookie: str,
         category: str,
         size: int = 100,
-        gacha_ts: str = None,
-        pos: int = None,
-    ) -> Optional[dict]:
+        gacha_ts: str | None = None,
+        pos: int | None = None,
+    ) -> dict:
         """获取抽卡历史记录"""
-        url = "https://ak.hypergryph.com/user/api/inquiry/gacha/history"
         params = {
             "uid": uid,
             "category": category,
@@ -777,52 +797,59 @@ class SklandAPI:
         if pos is not None:
             params["pos"] = pos
 
-        client = await self._get_client()
-        response = await client.get(
-            url,
-            params=params,
-            headers={
-                "User-Agent": USER_AGENT,
-                "X-Account-Token": access_token,
-                "X-Role-Token": role_token,
-            },
-            cookies={"ak-user-center": ak_cookie} if ak_cookie else {},
-        )
-        if response.status_code == 200:
-            data = response.json()
-            if data.get("code") == 0:
-                return data.get("data", {})
-        return None
+        return await self._ark_gacha("history", params, role_token, access_token, ak_cookie)
+
+    @staticmethod
+    def _page(page: dict) -> tuple[list[dict], bool]:
+        items = page.get("gachaList", page.get("list")) if isinstance(page, dict) else None
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise RequestException("抽卡记录格式异常")
+        more = page.get("hasMore")
+        if not isinstance(more, bool) or (more and not items):
+            raise RequestException("抽卡记录分页异常")
+        return items, more
 
     async def get_all_gacha_records(self, uid: str, role_token: str, access_token: str, ak_cookie: str, category: str):
-        """获取所有抽卡记录（自动分页，游标为最后一条的 gachaTs/pos）
-        
-        与 nonebot 原版逻辑一致：API 分页游标是排他的（exclusive），
-        下一页不会包含游标记录本身，因此无需手动去重。
-        """
+        """方舟游标是最后一条记录的时间戳和位置。"""
         all_records = []
-        page = await self.get_gacha_history(uid, role_token, access_token, ak_cookie, category)
-        if not page:
-            return all_records
-        prev_ts, prev_pos = None, None
-        while page:
-            gacha_list = page.get("gachaList") or page.get("list", [])
-            if not gacha_list:
-                break
-            all_records.extend(gacha_list)
-            if not page.get("hasMore"):
-                break
-            last = gacha_list[-1]
-            next_ts = str(last.get("gachaTs", ""))
-            next_pos = last.get("pos")
-            if not next_ts or next_pos is None:
-                break
-            # 防止无限循环：游标未变化则退出
-            if (next_ts, next_pos) == (prev_ts, prev_pos):
-                break
-            prev_ts, prev_pos = next_ts, next_pos
+        seen = set()
+        ts, pos = None, None
+        while True:
             page = await self.get_gacha_history(
                 uid, role_token, access_token, ak_cookie, category,
-                gacha_ts=next_ts, pos=next_pos
+                gacha_ts=ts, pos=pos,
             )
-        return all_records
+            items, more = self._page(page)
+            all_records.extend(items)
+            if not more:
+                return all_records
+            ts = str(items[-1].get("gachaTs"))
+            pos = items[-1].get("pos")
+            if not ts.isdecimal() or not str(pos).isdecimal() or (ts, int(pos)) in seen:
+                raise RequestException("明日方舟抽卡分页游标异常")
+            seen.add((ts, int(pos)))
+
+    async def get_all_ef_gacha_records(self, role_token: str, server_id: str, pool: str) -> list[dict]:
+        """赠礼等非抽卡事件不入库，但仍决定下一页的起始序号。"""
+        weapon = pool == "Weapon"
+        item_type = "weapon" if weapon else "char"
+        url = f"https://ef-webview.hypergryph.com/api/record/{item_type}"
+        params = {"token": role_token, "server_id": server_id, "lang": "zh-cn"}
+        if not weapon:
+            params["pool_type"] = f"E_CharacterGachaPoolType_{pool}"
+        records = []
+        while True:
+            response = await self._request("GET", url, params=params.copy())
+            if response.get("code") != 0:
+                raise RequestException("获取终末地抽卡记录失败")
+            items, more = self._page(response.get("data"))
+            records.extend(
+                dict(item, _item_type=item_type, _pool_type=pool) for item in items
+                if item.get("kind", "draw" if weapon else None) == "draw"
+            )
+            if not more:
+                return records
+            cursor = str(items[-1].get("seqId"))
+            if not cursor.isdecimal() or ("seq_id" in params and int(cursor) >= int(params["seq_id"])):
+                raise RequestException("终末地抽卡分页游标异常")
+            params["seq_id"] = cursor

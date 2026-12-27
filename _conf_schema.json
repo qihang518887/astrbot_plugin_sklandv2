@@ -3,30 +3,42 @@
     "description": "自动签到开关",
     "type": "bool",
     "default": true,
-    "hint": "开启后，将在指定时间自动为所有已注册用户签到"
-  },
-  "show_player_name": {
-    "description": "显示玩家名称",
-    "type": "bool",
-    "default": true,
-    "hint": "开启后显示森空岛昵称，否则显示QQ昵称"
+    "hint": "开启后，每天定时为所有已绑定的森空岛账号自动签到"
   },
   "auto_sign_hour": {
-    "description": "自动签到时间（小时）",
+    "description": "自动签到时间(小时)",
     "type": "int",
     "default": 1,
-    "hint": "自动签到执行的小时（0-23），默认凌晨1点"
+    "hint": "每日自动执行签到的小时数(0-23)，默认凌晨 1 点"
   },
   "auto_sign_delay": {
-    "description": "签到的随机延迟",
+    "description": "签到随机延迟(秒)",
     "type": "int",
     "default": 10,
-    "hint": "自动签到时随机延时秒数，防止风控"
+    "hint": "每个账号签到时的随机休眠秒数，避免并发请求触发风控"
   },
   "max_users": {
-    "description": "最大登录数量",
+    "description": "最大登录绑定数量",
     "type": "int",
-    "default": 10,
-    "hint": "限制登录账户的数量，0为不限制"
+    "default": 0,
+    "hint": "限制当前机器人允许绑定的最大用户数，0 表示不限制"
+  },
+  "show_player_name": {
+    "description": "优先展示游戏昵称",
+    "type": "bool",
+    "default": true,
+    "hint": "卡片和签到结果中优先显示森空岛绑定昵称，关闭则显示平台昵称"
+  },
+  "github_proxy_url": {
+    "description": "GitHub 镜像加速代理",
+    "type": "string",
+    "default": "",
+    "hint": "公开卡池数据下载的代理前缀。留空或 auto 时按顺序尝试内置镜像和 GitHub 原站，不在启动时测速。"
+  },
+  "auto_download_assets": {
+    "description": "抽卡图加载在线图片",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后抽卡图只加载随包素材与本地缓存，不影响卡池数据更新。"
   }
 }

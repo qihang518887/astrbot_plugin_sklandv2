@@ -1,7 +1,9 @@
 """抽卡统计和称号模型"""
-from typing import Any, ClassVar
 from collections.abc import Sequence
+from typing import Any, ClassVar
+
 from pydantic import BaseModel, model_validator
+
 from .pool import GachaPool
 
 
@@ -26,16 +28,10 @@ class GroupedGachaRecord(BaseModel):
         return values
 
     @model_validator(mode="after")
-    @classmethod
-    def calculate_gacha_title(cls, values) -> Any:
-        if isinstance(values, dict):
-            if values.get("gacha_title") is not None:
-                return values
-            return values
-        else:
-            if values.gacha_title is None:
-                values.gacha_title = values.calculate_title()
-            return values
+    def calculate_gacha_title(self):
+        if self.gacha_title is None:
+            self.gacha_title = self.calculate_title()
+        return self
 
     def _sum_by(self, attr: str, group: str) -> int:
         ids = self.GACHA_RULE_TYPES[group]

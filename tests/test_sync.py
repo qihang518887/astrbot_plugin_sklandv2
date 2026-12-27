@@ -1,0 +1,169 @@
+"""离线验证真实分页、角色身份与 SQLite 事务，不加载 AstrBot 插件入口。"""
+
+import logging
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+package = ModuleType("_sync_plugin")
+package.__path__ = [str(Path(__file__).resolve().parents[1])]
+sys.modules[package.__name__] = package
+from _sync_plugin.exception import RequestException
+from _sync_plugin.gacha_sync import GachaSync
+from _sync_plugin.skland_api import Credential, SklandAPI, UserBinding
+
+
+def pull(pos):
+    return {"gachaTs": "123000", "pos": pos, "charId": "char", "poolId": "pool", "rarity": 4}
+
+
+def page(*items, more=False):
+    return {"code": 0, "data": {"list": list(items), "hasMore": more}}
+
+
+class SyncTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.api = SklandAPI(max_retries=1)
+        self.addAsyncCleanup(self.api.close)
+        self.sync = GachaSync(self.api, Path(temp.name))
+        self.ark = UserBinding("arknights", "方舟", "博士", "官服", "1", 1, "1")
+        self.ef = UserBinding(
+            "endfield",
+            "终末地",
+            "管理员",
+            "国服",
+            "1",
+            3,
+            "1",
+            [{"roleId": "7", "serverId": "1"}, {"roleId": "8", "serverId": "2"}],
+        )
+
+    async def test_merge_idempotent_isolated_and_durable(self):
+        batches = [(self.ark, [pull(i) for i in range(202)] + [pull(1)])]
+        await self.sync.merge("one", batches)
+        other = replace(self.ark, uid="2")
+        [(b, records), (_, empty)] = await GachaSync(self.api, self.sync.path.parent).merge(
+            "one", [(self.ark, [pull(202)]), (other, [])]
+        )
+        self.assertEqual(b, self.ark)
+        self.assertEqual([record["pos"] for record in records], list(range(202, -1, -1)))
+        self.assertEqual(empty, [])
+        self.assertEqual(await self.sync.merge("two", [(self.ark, [])]), [(self.ark, [])])
+
+    async def test_rollback_on_invalid_second_batch(self):
+        await self.sync.merge("one", [(self.ark, [pull(0)])])
+        with self.assertRaises(RequestException):
+            await self.sync.merge("one", [(self.ark, [pull(1)]), (self.ef, [{}])])
+        self.assertEqual(await self.sync.merge("one", [(self.ark, [])]), [(self.ark, [pull(0)])])
+
+    async def test_ef_version_backfill_and_role_isolation(self):
+        a = replace(self.ef, roles=[self.ef.roles[0]])
+        b = replace(a, roles=[dict(a.roles[0], roleId="9")])
+        draw = dict(pull(1), seqId="3", _item_type="char", _pool_type="Rerun")
+        await self.sync.merge("one", [(a, [draw])])
+        updated = dict(draw, poolVersion=2)
+        await self.sync.merge("one", [(a, [updated])])
+        result = await self.sync.merge("one", [(a, [draw]), (b, [])])
+        self.assertEqual(result, [(a, [updated]), (b, [])])
+
+    async def test_ark_all_categories_and_repeated_cursor(self):
+        self.api.get_grant_code = self.api.get_role_token = self.api.get_ak_cookie = AsyncMock(
+            return_value="x"
+        )
+        self.api._request = AsyncMock(
+            side_effect=[
+                {"code": 0, "data": [{"id": i} for i in range(4)]},
+                page(pull(5), more=True),
+                page(pull(4)),
+                page(pull(3)),
+                page(pull(2)),
+                page(pull(1)),
+            ]
+        )
+        [(binding, records)] = await self.sync.fetch("x", "arknights", bindings=[self.ef, self.ark])
+        self.assertEqual(binding, self.ark)
+        self.assertEqual(len(records), 5)
+        self.assertEqual(self.api._request.await_args_list[2].kwargs["params"]["pos"], 5)
+        self.api._request = AsyncMock(side_effect=[page(pull(0), more=True)] * 2)
+        with self.assertRaises(RequestException):
+            await self.api.get_all_gacha_records("1", "x", "x", "x", "1")
+
+    async def test_ef_gift_only_page_and_six_categories_per_server(self):
+        self.api.get_grant_code = self.api.get_role_token = AsyncMock(return_value="x")
+        draw = dict(pull(0), seqId="5", kind="draw")
+        gift = {"seqId": "7", "kind": "gift_weapon"}
+        weapon = dict(draw, weaponId="wp", poolId="weapon")
+        self.api._request = AsyncMock(
+            side_effect=[
+                page(gift, more=True),
+                page(draw),
+                page(),
+                page(),
+                page(),
+                page(),
+                page(weapon),
+                *[page() for _ in range(6)],
+            ]
+        )
+        batches = await self.sync.fetch("x", bindings=[self.ef])
+        self.assertEqual(self.api._request.await_args_list[1].kwargs["params"]["seq_id"], "7")
+        [(_, first), (_, second)] = await self.sync.merge("one", batches)
+        self.assertEqual({r["_pool_type"] for r in first}, {"Standard", "Weapon"})
+        self.assertEqual(second, [])
+
+    async def test_ef_failures_do_not_publish_partial_results(self):
+        for last in (
+            page({"seqId": 8}, more=True),
+            page({}, more=True),
+            {"code": 1},
+            {"code": 0, "data": None},
+        ):
+            self.api._request = AsyncMock(side_effect=[page({"seqId": 8}, more=True), last])
+            with self.assertRaises(RequestException):
+                await self.api.get_all_ef_gacha_records("x", "1", "Special")
+
+    async def test_private_urls_and_error_messages_not_logged(self):
+        def respond(request):
+            return httpx.Response(200, json={"code": 1, "message": "private_marker"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        with (
+            patch.object(httpx, "AsyncClient", return_value=client),
+            self.assertLogs("httpx", logging.INFO) as logs,
+        ):
+            with self.assertRaises(RequestException) as error:
+                await self.api.get_all_ef_gacha_records("private_marker", "1", "Standard")
+            await client.get("https://example.org/public")
+        self.assertNotIn("private_marker", str(error.exception) + str(logs.output))
+        self.assertIn("public", str(logs.output))
+
+    async def test_network_failure_is_sanitized(self):
+        def fail(request):
+            raise httpx.ReadTimeout(str(request.url))
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(fail))
+        with (
+            patch.object(httpx, "AsyncClient", return_value=client),
+            self.assertRaises(RequestException) as error,
+        ):
+            await self.api.get_all_ef_gacha_records("private_marker", "1", "Weapon")
+        self.assertNotIn("private_marker", str(error.exception))
+
+    async def test_reuse_auth_and_preserve_per_role_results(self):
+        self.api.get_device_id = AsyncMock(return_value="x")
+        self.api._request = AsyncMock(side_effect=[RequestException(), {"code": 0}, {"code": 1}])
+        results, _ = await self.api.do_full_sign_in(
+            "x", cred=Credential("x", "x"), bindings=[self.ark, self.ef]
+        )
+        self.assertEqual([r.success for r in results], [False, True, False])
+        self.assertEqual(
+            [r.role_key for r in results], ["arknights:1:1:1", "endfield:1:1:7", "endfield:1:2:8"]
+        )

@@ -19,9 +19,11 @@
         {# 账号信息横条 #}
         <div class="flex items-center bg-[#2a2a3e] rounded-xl p-3 gacha-info-shadow">
             <div class="flex items-center gap-2 flex-1">
+                {% if avatar_url %}
                 <div class="w-10 h-10 bg-[#3a3a4e] rounded-lg flex items-center justify-center flex-shrink-0">
                     <img src="{{ avatar_url }}" alt="avatar" class="w-full h-full rounded-lg">
                 </div>
+                {% endif %}
                 <div>
                     <h1 class="text-sm text-white font-bold font-[Akrobat]">{{ character.nickname }}</h1>
                     <span class="text-white/50 text-[10px] font-[Bender]">UID: {{ character.role_id }}</span>
