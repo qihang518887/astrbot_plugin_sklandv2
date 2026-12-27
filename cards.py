@@ -64,8 +64,47 @@ def beijing_time(value):
         return "—"
 
 
+def _stock_summary(stations, formulas=None):
+    # 两列独立求和，任一站缺值时不把部分合计当作总数。
+    def total(values):
+        if all(type(value) is int and value >= 0 for value in values):
+            return sum(values)
+        return "—"
+
+    current, limits = [], []
+    for raw in stations:
+        station = obj(raw)
+        if formulas is None:
+            stock = station.get("stock")
+            current.append(len(stock) if isinstance(stock, list) else None)
+            limits.append(station.get("stockLimit"))
+        else:
+            current.append(station.get("complete"))
+            capacity = station.get("capacity")
+            weight = obj(formulas.get(str(station.get("formulaId")))).get("weight")
+            if type(capacity) is int and type(weight) is int and weight > 0:
+                limits.append(capacity // weight)
+            else:
+                limits.append(None)
+    return f"{total(current)} / {total(limits)}"
+
+
 def _ark_facilities(data, building, chars):
     lines = []
+    factories = building.get("manufactures")
+    if isinstance(factories, list) and factories:
+        formulas = obj(data.get("manufactureFormulaInfoMap"))
+        lines.append("制造站已完成 " + _stock_summary(factories, formulas))
+    trades = building.get("tradings")
+    if isinstance(trades, list) and trades:
+        lines.append("贸易站现有订单 " + _stock_summary(trades))
+    clue = obj(obj(building.get("meeting")).get("clue"))
+    if clue.get("sharing") is True:
+        lines.append("会客厅交流中 · 结束 " + beijing_time(clue.get("shareCompleteTime")))
+    elif clue:
+        board = clue.get("board")
+        count = len(board) if isinstance(board, list) else "—"
+        lines.append(f"会客厅线索 {count} / 7")
     slots = data.get("recruit")
     if isinstance(slots, list) and slots:
         states = [obj(slot).get("state") for slot in slots]

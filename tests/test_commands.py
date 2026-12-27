@@ -1484,11 +1484,47 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             {"state": 0, "finishTs": 1700000000000},
             {"state": 0, "finishTs": "1699996400"},
         ]
+        data["manufactureFormulaInfoMap"] = {"a": {"weight": 3}, "b": {"weight": 2}}
         data["building"].update(
+            manufactures=[
+                {"capacity": 10, "formulaId": "a", "complete": 0},
+                {"capacity": 9, "formulaId": "b", "complete": 2},
+            ],
+            tradings=[
+                {"stock": [], "stockLimit": 6, "completeWorkTime": 4102444800},
+                {"stock": [{}, {}], "stockLimit": 8},
+            ],
+            meeting={"clue": {"sharing": False, "board": ["1", "5", "6"]}},
             hire={"refreshCount": 0, "completeWorkTime": 1699996400},
             training={"trainee": {"charId": "a", "targetSkill": 0}, "remainSecs": 90061},
         )
         return data
+
+    async def test_ark_card_stock_and_clues(self):
+        data = self.ark_facility_fixture()
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = (await replies(self.bot.skland_arkcard(event())))[0]
+        self.assertIn("制造站已完成 2 / 7", text)
+        self.assertIn("贸易站现有订单 2 / 14", text)
+        self.assertIn("会客厅线索 3 / 7", text)
+        self.bot.api.get_ark_card.assert_awaited_once()
+        cards = importlib.import_module(self.views.__package__ + ".cards")
+        building = data["building"]
+        data["manufactureFormulaInfoMap"]["b"]["weight"] = 0
+        building["tradings"][0].pop("stock")
+        clue = building["meeting"]["clue"]
+        clue.update(sharing=True, shareCompleteTime="1700000000")
+        text = cards.ark(data, "", "").text()
+        self.assertIn("制造站已完成 2 / —", text)
+        self.assertIn("贸易站现有订单 — / 14", text)
+        self.assertIn("会客厅交流中 · 结束 2023-11-15 06:13", text)
+        self.assertNotIn("会客厅线索", text)
+        data.pop("manufactureFormulaInfoMap")
+        building["manufactures"][1] = None
+        clue.update(sharing=False, board=[])
+        text = cards.ark(data, "", "").text()
+        self.assertIn("制造站已完成 — / —", text)
+        self.assertIn("会客厅线索 0 / 7", text)
 
     async def test_ark_card_recruit_and_training(self):
         data = self.ark_facility_fixture()
