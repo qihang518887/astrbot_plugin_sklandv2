@@ -11,21 +11,22 @@ class KeyValuePair(BaseModel):
     value: str = ""
 
 
-def _rating(stars: int, all_plus_tasks: bool) -> str:
-    normalized = max(0, min(stars, 9))
-    if normalized == 9 and all_plus_tasks:
-        return "S+"
-    if normalized == 9:
-        return "S"
-    if normalized >= 7:
+def _rating(stars: int | None, all_plus_tasks: bool | None) -> str:
+    if stars is None:
+        return "—"
+    if stars >= 9:
+        if all_plus_tasks is None:
+            return "S 或 S+"
+        return "S+" if all_plus_tasks else "S"
+    if stars >= 7:
         return "A"
-    if normalized >= 5:
+    if stars >= 5:
         return "B"
-    if normalized >= 3:
+    if stars >= 3:
         return "C"
-    if normalized >= 1:
+    if stars >= 1:
         return "D"
-    return "--"
+    return "未评级"
 
 
 def _timestamp(value: str) -> float:
@@ -142,8 +143,8 @@ class WarEchoesWeek(BaseModel):
     name: str = ""
     startTs: str = ""
     endTs: str = ""
-    stars: int = 0
-    allPlusTasks: bool = False
+    stars: int | None = None
+    allPlusTasks: bool | None = None
     dungeonGroups: list[WarEchoesDungeonGroup] = Field(default_factory=list)
 
     @property
@@ -158,8 +159,8 @@ class WarEchoesSeason(BaseModel):
     headerImage: str = ""
     startTs: str = ""
     endTs: str = ""
-    stars: int = 0
-    allPlusTasks: bool = False
+    stars: int | None = None
+    allPlusTasks: bool | None = None
     weeks: list[WarEchoesWeek] = Field(default_factory=list)
 
     @property

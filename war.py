@@ -86,7 +86,7 @@ def report(view: WarEchoesView, *, now=None):
     stats = [
         ("赛季评级", season.rating),
         ("轮换评级", week.rating),
-        ("轮换星数", str(week.stars)),
+        ("轮换星数", label(week.stars)),
         ("金荣勋", str(honor.gold)),
         ("银荣勋", str(honor.silver)),
         ("铜荣勋", str(honor.bronze)),

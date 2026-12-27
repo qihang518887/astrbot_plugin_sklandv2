@@ -372,6 +372,27 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.api.get_war_echoes = AsyncMock(return_value=data)
         return data
 
+    async def test_efwar_unknown_ratings_and_zero_stars(self):
+        season = self.war_fixture().seasons[0]
+        week = season.weeks[0]
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            for stars, rating, value in ((None, "—", "—"), (0, "未评级", "0"), (9, "S 或 S+", "9")):
+                if stars is not None:
+                    season.stars = week.stars = stars
+                cmd = self.bot.skland_efwar(event(), "45", "8", "1:endfield:66:2:12")
+                text = (await replies(cmd))[0]
+                self.assertIn(f"赛季评级：{rating}", text)
+                self.assertIn(f"轮换评级：{rating}", text)
+                self.assertIn(f"轮换星数：{value}", text)
+                self.assertIn(rating, render.await_args.args[0])
+        for model in (type(season), type(week)):
+            self.assertEqual(model(stars=None, allPlusTasks=True).rating, "—")
+            for stars, rating in enumerate(("未评级", "D", "D", "C", "C", "B", "B", "A", "A", "S")):
+                self.assertEqual(model(stars=stars, allPlusTasks=False).rating, rating)
+            self.assertEqual(model(stars=9, allPlusTasks=True).rating, "S+")
+
     async def test_efwar_difficulty_progress(self):
         data = self.war_fixture()
         group = data.seasons[1].weeks[0].dungeonGroups[0]
