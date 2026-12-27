@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from time import time
 
 from .accounts import BindingError
 from .exception import RequestException
@@ -50,18 +51,42 @@ class Card:
         )
 
 
-def beijing_time(value):
+def _timestamp(value):
     try:
         stamp = int(value)
-        if stamp <= 0:
-            return "—"
-        if stamp > 10**11:
-            stamp //= 1000
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return stamp // 1000 if stamp > 10**11 else max(stamp, 0)
+
+
+def beijing_time(value):
+    stamp = _timestamp(value)
+    if not stamp:
+        return "—"
+    try:
         return datetime.fromtimestamp(stamp, timezone(timedelta(hours=8))).strftime(
             "%Y-%m-%d %H:%M"
         )
     except (TypeError, ValueError, OverflowError, OSError):
         return "—"
+
+
+def _recovery(current, limit, finish, snapshot=None):
+    unknown = "理智回满时间 —"
+    try:
+        current, limit = int(str(current)), int(str(limit))
+    except ValueError:
+        return unknown
+    if current < 0 or limit <= 0:
+        return unknown
+    if current >= limit:
+        return "理智已满" if current == limit else "理智已溢出"
+    deadline = beijing_time(finish)
+    if deadline == "—":
+        return unknown
+    if _timestamp(finish) <= max(time(), _timestamp(snapshot)):
+        return "预计回满时间已过 · 以游戏内为准"
+    return "理智预计回满 " + deadline
 
 
 def _known_total(values):
@@ -160,6 +185,7 @@ def _ark_facilities(data, building, chars):
 
 def ark(data, name, server):
     status = data["status"]
+    ap = obj(status.get("ap"))
     routine = obj(data.get("routine"))
     building = obj(data.get("building"))
     furniture = label(obj(building.get("furniture")).get("total"))
@@ -192,6 +218,7 @@ def ark(data, name, server):
         (
             "作战进度",
             [
+                _recovery(ap.get("current"), ap.get("max"), ap.get("completeRecoveryTime")),
                 "主线 " + label(status.get("mainStageProgress")),
                 "剿灭奖励 " + ratio(obj(data.get("campaign")), "reward"),
             ],
@@ -292,6 +319,7 @@ def _endfield_domains(data):
 
 def endfield(data, name, server, show_all=False, page=1):
     base = data["base"]
+    stamina = obj(data.get("dungeon"))
     stats = [
         ("理智", ratio(data, "dungeon", "curStamina", "maxStamina")),
         ("每日活跃", ratio(data, "dailyMission", "dailyActivation", "maxDailyActivation")),
@@ -301,6 +329,12 @@ def endfield(data, name, server, show_all=False, page=1):
         ("成就", label(obj(data.get("achieve")).get("count"))),
     ]
     progress = [
+        _recovery(
+            stamina.get("curStamina"),
+            stamina.get("maxStamina"),
+            stamina.get("maxTs"),
+            data.get("currentTs"),
+        ),
         "主线 " + label(obj(base.get("mainMission")).get("description")),
         "探索等级 " + label(base.get("worldLevel")),
         "通行证 " + ratio(data, "bpSystem", "curLevel", "maxLevel"),

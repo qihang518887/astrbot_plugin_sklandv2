@@ -1466,6 +1466,43 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("成员01", await ask("展示页2", role))
             self.assertIn("多个角色", await ask())
 
+    async def test_profile_stamina_recovery(self):
+        self.card_fixtures()
+        api = self.bot.api
+        ark = api.get_ark_card.return_value
+        ap = ark["status"]["ap"]
+        ap["completeRecoveryTime"] = 1700000000
+        ef = api.get_endfield_card.return_value
+        ef["currentTs"] = "1699996400000"
+        ef["dungeon"] = {"curStamina": "0", "maxStamina": "240", "maxTs": "1700000000000"}
+        cards = importlib.import_module(self.views.__package__ + ".cards")
+        with (
+            patch.object(cards, "time", return_value=1699996400),
+            patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)) as render,
+        ):
+            for command in (
+                self.bot.skland_arkcard(event()),
+                self.bot.skland_endcard(event(), "1:endfield:66:2:12"),
+            ):
+                text = (await replies(command))[0]
+                for output in (text, render.await_args.args[0]):
+                    self.assertIn("理智预计回满 2023-11-15 06:13", output)
+            ef["currentTs"] = "1700000000"
+            self.assertIn("预计回满时间已过", cards.endfield(ef, "", "").text())
+            ef["dungeon"]["curStamina"] = "240"
+            self.assertIn("理智已满", cards.endfield(ef, "", "").text())
+        with patch.object(cards, "time", return_value=1700000001):
+            self.assertIn("预计回满时间已过", cards.ark(ark, "", "").text())
+        for invalid in (None, -1, 0, "bad", 10**40):
+            ap["completeRecoveryTime"] = invalid
+            self.assertIn("理智回满时间 —", cards.ark(ark, "", "").text())
+        ap["current"] = 150
+        text = cards.ark(ark, "", "").text()
+        self.assertIn("理智已溢出", text)
+        self.assertIn("150 / 135", text)
+        api.get_ark_card.assert_awaited_once()
+        api.get_endfield_card.assert_awaited_once()
+
     def endfield_domain_fixture(self):
         self.bot.api.get_endfield_card.return_value["spaceShip"] = {
             "rooms": [{"level": 9}, {"type": 1, "level": 7}, {"type": 0, "level": 0}]
@@ -1663,6 +1700,10 @@ class Commands(unittest.IsolatedAsyncioTestCase):
     async def test_profile_png(self):
         self.ark_facility_fixture()
         self.endfield_domain_fixture()
+        self.bot.api.get_ark_card.return_value["status"]["ap"]["completeRecoveryTime"] = 4102444800
+        self.bot.api.get_endfield_card.return_value["dungeon"] = {
+            "curStamina": "240", "maxStamina": "240",
+        }
         for cmd in (
             self.bot.skland_arkcard(event()),
             self.bot.skland_endcard(event(), "1:endfield:66:2:12"),
