@@ -24,8 +24,23 @@ def characters(bindings):
 
 
 def selector(slot, binding):
+    return f"{slot}:{character_key(binding)}"
+
+
+def character_key(binding):
     role = binding.roles[0] if binding.app_code == "endfield" else None
-    return f"{slot}:{binding.role_key(role)}"
+    return binding.role_key(role)
+
+
+def sign_target(value):
+    slot, separator, key = value.partition(":")
+    if separator and (
+        not slot.isdecimal()
+        or len(key.split(":")) != 4
+        or key.partition(":")[0] not in ("arknights", "endfield")
+    ):
+        raise BindingError("角色码格式不正确，请私聊 /sklandcard 核对")
+    return slot, key
 
 
 def select_role(slot, bindings, choice, game=None):

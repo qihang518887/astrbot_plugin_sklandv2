@@ -522,6 +522,72 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.api.do_full_sign_in.assert_not_awaited()
         self.assertEqual(self.bot.db, before)
 
+    async def test_single_role_sign_and_local_status(self):
+        await self.add_second()
+        self.card_fixtures()
+        api = self.bot.api
+        api.do_full_sign_in = self.api.SklandAPI.do_full_sign_in.__get__(api)
+        api.get_device_id = AsyncMock(return_value="device")
+        api.get_credential.return_value = self.api.Credential("stub", "cred")
+        api._request = AsyncMock(return_value={"code": 0, "data": {}})
+        code = "1:endfield:66:2:12"
+        text = (await replies(self.bot.skland_sign(event(), code)))[0]
+        self.assertIn("终末地", text)
+        self.assertNotIn("明日方舟", text)
+        api._request.assert_awaited_once()
+        self.assertEqual(api._request.await_args.kwargs["headers"]["sk-game-role"], "3_12_2")
+        self.assertEqual(api.get_authorization.await_args.args[0], "fake")
+        api.get_binding_list.reset_mock()
+        before = copy.deepcopy(self.bot.db)
+        for query, word in [
+            ("1", "部分记录"),
+            (code, "成功"),
+            ("1:endfield:66:1:11", "暂无"),
+            ("2:endfield:66:2:12", "暂无"),
+            ("1:arknights:55:1:55", "暂无"),
+        ]:
+            self.assertIn(word, (await replies(self.bot.skland_status(event(), query)))[0])
+        self.assertEqual(before, self.bot.db)
+        api.get_binding_list.assert_not_awaited()
+        await replies(self.bot.skland_group(event(group="g")))
+        text = (await replies(self.bot.skland_status(event(group="g"), code)))[0]
+        self.assertIn("部分记录 1", text)
+        self.assertNotIn("终末地", text)
+        for bad in ("1:", "1:endfield:66:2:11", ":endfield:66:2:12", "1:unknown:66:2:12"):
+            await replies(self.bot.skland_sign(event(), bad))
+        api._request.assert_awaited_once()
+
+    async def test_parallel_signs_merge_current_day_only(self):
+        self.card_fixtures()
+        api = self.bot.api
+        entered = asyncio.Event()
+
+        async def sign(token, *, cred, bindings):
+            (selected,) = bindings
+            key = self.main.character_key(selected)
+            if selected.app_code == "arknights":
+                await entered.wait()
+            else:
+                entered.set()
+            return [
+                self.api.SignInResult(True, selected.game_name, selected.nickname, "", role_key=key)
+            ], ""
+
+        api.do_full_sign_in.side_effect = sign
+        codes = ["1:arknights:55:1:55", "1:endfield:66:1:11", "1:endfield:66:2:12"]
+        await asyncio.wait_for(
+            asyncio.gather(*(replies(self.bot.skland_sign(event(), c)) for c in codes)), 2
+        )
+        owner = self.main.owner_of(event())
+        report = (await self.bot.accounts.require(owner))["sign"]
+        self.assertEqual(report["state"], "成功")
+        self.assertEqual(set(report["roles"]), {c.partition(":")[2] for c in codes})
+        self.bot.db["sklandv2_users"][owner]["accounts"]["1"]["sign"]["date"] = "2000-01-01"
+        await replies(self.bot.skland_sign(event(), codes[0]))
+        report = (await self.bot.accounts.require(owner))["sign"]
+        self.assertEqual(list(report["roles"]), ["arknights:55:1:55"])
+        self.assertEqual(report["state"], "部分记录")
+
     async def test_sign_race_logout_and_rebind(self):
         async def change(*args, **kwargs):
             await replies(self.bot.skland_logout(event(), "1", "确认"))

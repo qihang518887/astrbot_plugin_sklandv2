@@ -54,7 +54,12 @@ def sign_report(results):
             "name": result.nickname,
             "ok": ok,
             "text": text,
+            "already": ok and not result.success,
         }
+    return _report(rows, date.today().isoformat())
+
+
+def _report(rows, day):
     count = sum(row["ok"] for row in rows.values())
     if not rows:
         state = "无角色"
@@ -63,13 +68,22 @@ def sign_report(results):
     elif count < len(rows):
         state = "部分成功"
     else:
-        state = "成功" if any(r.success for r in results) else "已签到"
-    return {"date": date.today().isoformat(), "state": state, "roles": rows}
+        state = (
+            "已签到"
+            if all(r.get("already", r["text"] == "已签到") for r in rows.values())
+            else "成功"
+        )
+    return {"date": day, "state": state, "roles": rows}
 
 
-def status_text(user, show_name):
+def status_text(user, show_name, role_key=""):
     report = user.get("sign", {})
     today = date.today().isoformat()
+    if role_key:
+        row = report.get("roles", {}).get(role_key)
+        if report.get("date") != today or not row:
+            return "该角色今日暂无签到记录，请私聊 /sklandcard 核对角色码"
+        report = _report({role_key: row}, today)
     if report.get("date") != today:
         legacy = [
             name
@@ -92,7 +106,7 @@ def summary(states):
     counts = Counter(states)
     details = " / ".join(
         f"{state} {counts[state]}"
-        for state in ("成功", "已签到", "部分成功", "失败", "无角色", "暂无记录")
+        for state in ("成功", "已签到", "部分成功", "部分记录", "失败", "无角色", "暂无记录")
         if counts[state]
     )
     if not counts:
@@ -288,7 +302,7 @@ class Accounts:
             await self.store.put_kv_data(USERS, users)
             return f"账号 {slot} 已解绑，抽卡历史保留"
 
-    async def sign(self, owner, expected=None, *, cred=None, bindings=None):
+    async def sign(self, owner, expected=None, *, cred=None, bindings=None, scope=None):
         user = await self.require(owner, expected)
         results, _ = await self.api.do_full_sign_in(user["token"], cred=cred, bindings=bindings)
         report = sign_report(results)
@@ -298,6 +312,16 @@ class Accounts:
             slot = user["slot"]
             if not self._same(accounts.get(slot), user):
                 raise BindingError("绑定已变更，未写入签到记录")
+            if scope is not None:
+                # 在写锁内读取最新快照；只合并同日、仍属于此账号的角色。
+                previous = accounts[slot].get("sign", {})
+                rows = {}
+                if previous.get("date") == report["date"]:
+                    rows = {k: v for k, v in previous["roles"].items() if k in scope}
+                rows.update(report["roles"])
+                report = _report(rows, report["date"])
+                if scope.difference(rows):
+                    report["state"] = "部分记录"
             updated = dict(accounts[slot], sign=report)
             accounts[slot] = updated
             users[owner] = dict(users[owner], accounts=accounts)

@@ -29,7 +29,14 @@ from .exception import LoginException, RequestException, UnauthorizedException
 from .gacha_sync import GachaSync
 from .gacha_view import GachaView
 from .render import renderer
-from .roles import characters, resolve_role, select_role, selector
+from .roles import (
+    character_key,
+    characters,
+    resolve_role,
+    select_role,
+    selector,
+    sign_target,
+)
 from .skland_api import SklandAPI
 
 PLUGIN_NAME = "astrbot_plugin_sklandv2"
@@ -40,8 +47,8 @@ HELP = """🎮 森空岛 V2
 /sklandlogin <token> · 私聊绑定
 /sklandaccounts [编号] · 私聊查看或切换账号
 /sklandlogout [编号] · 私聊确认解绑
-/sklandsign [编号] · 手动签到
-/sklandstatus · 查看今日签到记录
+/sklandsign [账号编号或角色码] · 手动签到
+/sklandstatus [账号编号或角色码] · 只读今日记录，群内仅汇总
 /sklandcard [编号] · 查看角色，私聊显示角色码
 /sklandarkcard [角色码] · 方舟博士档案
 /sklandendcard [角色码] · 终末地管理员档案
@@ -67,7 +74,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.6.1")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.7.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -267,8 +274,18 @@ class SklandPluginV2(Star):
     async def skland_sign(self, event: AstrMessageEvent, slot: str = ""):
         try:
             owner = owner_of(event)
-            user = await self.accounts.sign(owner, await self.accounts.require(owner, slot=slot))
-            text = status_text(user, self.config.get("show_player_name", True))
+            number, key = sign_target(slot)
+            user = await self.accounts.require(owner, slot=number)
+            if key:
+                cred, bindings = await self.accounts.authenticate(user["token"])
+                selected = select_role(number, bindings, slot)
+                scope = {character_key(role) for role in characters(bindings)}
+                user = await self.accounts.sign(
+                    owner, user, cred=cred, bindings=[selected], scope=scope
+                )
+            else:
+                user = await self.accounts.sign(owner, user)
+            text = status_text(user, self.config.get("show_player_name", True), key)
         except ACCOUNT_ERRORS as exc:
             text = failure("签到", exc)
         yield event.plain_result(text)
@@ -293,8 +310,9 @@ class SklandPluginV2(Star):
                     r["state"] if r.get("date") == today else "暂无记录" for r in reports
                 )
             else:
-                user = await self.accounts.require(owner_of(event), slot=slot)
-                text = status_text(user, self.config.get("show_player_name", True))
+                number, key = sign_target(slot)
+                user = await self.accounts.require(owner_of(event), slot=number)
+                text = status_text(user, self.config.get("show_player_name", True), key)
         except BindingError as exc:
             text = failure("查询状态", exc)
         yield event.plain_result(text)

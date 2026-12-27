@@ -100,6 +100,8 @@ async def smoke(root: Path):
         assert "登录" in (await command("sklandrogue 界园 收藏1 1:arknights:55:1:55"))[0]
         assert "可选主题" in (await command("sklandrogue 未知"))[0]
         assert "登录" in (await command("sklandefwar -1 当前 1:endfield:66:2:12"))[0]
+        assert "登录" in (await command("sklandsign 1:endfield:66:2:12"))[0]
+        assert "格式" in (await command("sklandsign 1:"))[0]
         assert "正整数" in (await command("sklandefwar 当前 -2"))[0]
         bot.api.get_authorization = AsyncMock(return_value="auth")
         bot.api.get_credential = AsyncMock(return_value=object())
@@ -109,6 +111,7 @@ async def smoke(root: Path):
         assert "账号 1" in (await command("sklandlogin dummy1"))[0]
         assert "账号 2" in (await command("sklandlogin dummy2"))[0]
         assert "★ 1" in (await command("sklandaccounts 1"))[0]
+        assert "暂无" in (await command("sklandstatus 1:endfield:66:2:12"))[0]
         binding = SimpleNamespace(
             app_code="arknights", game_name="方舟", role_key=lambda role: "arknights:55:1:55"
         )
