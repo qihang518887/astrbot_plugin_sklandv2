@@ -1,6 +1,7 @@
 """图片和文字使用同一份展示数据，不将原响应交给模板。"""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from .accounts import BindingError
 from .exception import RequestException
@@ -49,6 +50,58 @@ class Card:
         )
 
 
+def beijing_time(value):
+    try:
+        stamp = int(value)
+        if stamp <= 0:
+            return "—"
+        if stamp > 10**11:
+            stamp //= 1000
+        return datetime.fromtimestamp(stamp, timezone(timedelta(hours=8))).strftime(
+            "%Y-%m-%d %H:%M"
+        )
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "—"
+
+
+def _ark_facilities(data, building, chars):
+    lines = []
+    slots = data.get("recruit")
+    if isinstance(slots, list) and slots:
+        states = [obj(slot).get("state") for slot in slots]
+        finished = sum(str(state) == "1" for state in states)
+        count = finished if all(str(s).isdecimal() for s in states) else "—"
+        lines.append(f"公招完成 {count} / {len(slots)}")
+        times = [beijing_time(slot.get("finishTs")) for slot in rows(slots)]
+        latest = max((stamp for stamp in times if stamp != "—"), default=None)
+        if latest and finished != len(slots):
+            lines.append(f"公招最晚结束时间（已知） {latest}")
+    hire = obj(building.get("hire"))
+    if hire:
+        count = label(hire.get("refreshCount"))
+        refresh = f"公招标签刷新 {count} / 3"
+        if count in ("0", "1", "2"):
+            refresh += " · 下次恢复 " + beijing_time(hire.get("completeWorkTime"))
+        lines.append(refresh)
+    training = obj(building.get("training"))
+    if training:
+        trainee = obj(training.get("trainee"))
+        skill = str(trainee.get("targetSkill"))
+        state = "—"
+        if ("trainee" in training and training["trainee"] is None) or skill == "-1":
+            state = "空闲"
+        elif skill in ("0", "1", "2"):
+            cid = trainee.get("charId")
+            name = label(obj(chars.get(str(cid))).get("name") or cid)
+            state = f"{name} · {int(skill) + 1} 技能"
+            seconds = training.get("remainSecs")
+            if type(seconds) is int and seconds >= 0:
+                hours, remainder = divmod(seconds, 3600)
+                state += f" · 快照剩余 {hours}:{remainder // 60:02d}:{remainder % 60:02d}"
+        lines.append(f"训练室 {state}")
+    return lines
+
+
 def ark(data, name, server):
     status = data["status"]
     routine = obj(data.get("routine"))
@@ -70,11 +123,11 @@ def ark(data, name, server):
     ]:
         if isinstance(building.get(key), list):
             facilities.append(f"{title} {len(building[key])}")
-    if isinstance(data.get("recruit"), list):
-        facilities.append(f"公招完成 {sum(r.get('state') == 1 for r in rows(data['recruit']))}")
+    chars = obj(data.get("charInfoMap"))
+    facilities.extend(_ark_facilities(data, building, chars))
     support = []
     for char in rows(data.get("assistChars"))[:3]:
-        info = obj(obj(data.get("charInfoMap")).get(str(char.get("charId"))))
+        info = obj(chars.get(str(char.get("charId"))))
         support.append(
             f"{label(info.get('name') or char.get('charId'))}　精英 {label(char.get('evolvePhase'))} · Lv.{label(char.get('level'))}"
         )

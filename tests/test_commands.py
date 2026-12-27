@@ -1476,9 +1476,47 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.main.renderer, "render_template", unbind):
             self.assertIn("登录", (await replies(self.bot.skland_arkcard(event())))[0])
 
+    def ark_facility_fixture(self):
+        self.card_fixtures()
+        data = self.bot.api.get_ark_card.return_value
+        data["recruit"] = [
+            {"state": 1, "finishTs": -1},
+            {"state": 0, "finishTs": 1700000000000},
+            {"state": 0, "finishTs": "1699996400"},
+        ]
+        data["building"].update(
+            hire={"refreshCount": 0, "completeWorkTime": 1699996400},
+            training={"trainee": {"charId": "a", "targetSkill": 0}, "remainSecs": 90061},
+        )
+        return data
+
+    async def test_ark_card_recruit_and_training(self):
+        data = self.ark_facility_fixture()
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = (await replies(self.bot.skland_arkcard(event())))[0]
+        self.assertIn("公招完成 1 / 3", text)
+        self.assertIn("公招最晚结束时间（已知） 2023-11-15 06:13", text)
+        self.assertIn("公招标签刷新 0 / 3 · 下次恢复 2023-11-15 05:13", text)
+        self.assertIn("训练室 测试干员 · 1 技能 · 快照剩余 25:01:01", text)
+        self.bot.api.get_ark_card.assert_awaited_once()
+        cards = importlib.import_module(self.views.__package__ + ".cards")
+        data["recruit"] = [{"state": 1, "finishTs": -1}]
+        data["building"]["hire"]["refreshCount"] = 3
+        data["building"]["training"] = {"trainee": None}
+        text = cards.ark(data, "", "").text()
+        self.assertIn("公招完成 1 / 1", text)
+        self.assertNotIn("最晚结束", text)
+        self.assertNotIn("下次恢复", text)
+        self.assertIn("训练室 空闲", text)
+        data["recruit"].append(None)
+        data["building"]["training"] = {"level": 3}
+        text = cards.ark(data, "", "").text()
+        self.assertIn("公招完成 — / 2", text)
+        self.assertIn("训练室 —", text)
+
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_profile_png(self):
-        self.card_fixtures()
+        self.ark_facility_fixture()
         for cmd in (
             self.bot.skland_arkcard(event()),
             self.bot.skland_endcard(event(), "1:endfield:66:2:12"),

@@ -1,10 +1,9 @@
 """集成战略：按接口原顺序独立编号，不在收藏和最近战绩之间回退。"""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 
 from .accounts import BindingError
-from .cards import Card, label, obj, rows
+from .cards import Card, beijing_time, label, obj, rows
 from .exception import RequestException
 
 TOPICS = {
@@ -45,20 +44,6 @@ class Query:
         return cls(TOPICS.get(topic, ""), favorites, detail, int(number))
 
 
-def _time(value):
-    try:
-        stamp = int(value)
-        if stamp <= 0:
-            return "—"
-        if stamp > 10**11:
-            stamp //= 1000
-        return datetime.fromtimestamp(stamp, timezone(timedelta(hours=8))).strftime(
-            "%Y-%m-%d %H:%M"
-        )
-    except (TypeError, ValueError, OverflowError, OSError):
-        return "—"
-
-
 def _heading(record):
     result = {"1": "胜利", "0": "失败"}.get(str(record.get("success")), "未知")
     mode = label(record.get("mode")) + label(record.get("modeGrade"))
@@ -86,7 +71,7 @@ def _detail(record, items, topic_id):
             "行动记录",
             [
                 _heading(record),
-                f"开始：{_time(record.get('startTs'))} · 结束：{_time(record.get('endTs'))}",
+                f"开始：{beijing_time(record.get('startTs'))} · 结束：{beijing_time(record.get('endTs'))}",
                 f"招募干员次数：{label(record.get('cntRecruitUpgrade'))}",
                 label(obj(record.get("band")).get("name")),
                 label(record.get("endingText") or record.get("lastStage")),
@@ -197,7 +182,7 @@ def report(data, query, name, server):
                     f"#{i} · {label(obj(r.get('band')).get('name'))}",
                     [
                         _heading(r),
-                        _time(r.get("endTs")),
+                        beijing_time(r.get("endTs")),
                         label(r.get("endingText") or r.get("lastStage")),
                     ],
                 )
