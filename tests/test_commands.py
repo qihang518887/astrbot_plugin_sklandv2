@@ -388,6 +388,77 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         image = (await replies(self.bot.skland_efwar(event(), "19", "7", "1:endfield:66:2:12")))[0]
         self.assertEqual(image[:4], b"\x89PNG")
 
+    def roster_fixture(self):
+        self.card_fixtures()
+        data = self.bot.api.get_ark_card.return_value
+        data["chars"] = [
+            {
+                "charId": f"char_{i:02}",
+                "level": 50,
+                "evolvePhase": i % 3,
+                "potentialRank": i % 6,
+                "gainTime": i,
+                "favorPercent": 0,
+                "skills": [{"specializeLevel": 3 if i == 2 else 0}],
+            }
+            for i in range(17)
+        ]
+        data["charInfoMap"] = {f"char_{i:02}": {"name": f"干员{i:02}"} for i in range(16)}
+        return data
+
+    async def test_roster_query(self):
+        await self.add_second()
+        data = self.roster_fixture()
+        self.bot.config["show_player_name"] = False
+
+        async def ask(query="", page="1"):
+            return (
+                await replies(self.bot.skland_box(event(), query, page, "1:arknights:55:1:55"))
+            )[0]
+
+        for query, page in [
+            ("精3", "1"),
+            ("潜0", "1"),
+            ("名:", "1"),
+            ("练度,获取", "1"),
+            ("全部", "0"),
+        ]:
+            self.assertNotIn("持有", await ask(query, page))
+        self.bot.api.get_ark_card.assert_not_awaited()
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            text = await ask()
+            self.bot.api.get_ark_card.assert_awaited_once_with(
+                self.bot.api.get_credential.return_value, "55"
+            )
+            self.bot.api.get_authorization.assert_awaited_with("fake")
+            self.assertIn("#1 干员02", text)
+            self.assertIn("信赖 0%", text)
+            self.assertIn("平台用户", text)
+            self.assertNotIn("博士", text)
+            self.assertIn("#1 char_16", await ask("获取"))
+            self.assertIn("#17 干员00", await ask("获取", "2"))
+            self.assertIn("共 2 页", await ask("全部", "3"))
+            text = await ask("精1，精2,潜1,满潜,获取")
+            self.assertIn("符合：2", text)
+            self.assertIn("#1 干员11", text)
+            self.assertIn("#2 干员05", text)
+            self.assertIn("潜能 6", text)
+            self.assertIn("潜能 1", await ask("名:干员00"))
+            self.assertIn("没有符合", await ask("名:不存在"))
+            data["status"]["uid"] = "99"
+            self.assertIn("失败", await ask())
+            data["status"]["uid"] = "55"
+            data["chars"] = [None]
+            self.assertIn("失败", await ask())
+            data["chars"] = []
+            self.assertIn("暂无", await ask())
+
+    @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
+    async def test_roster_png(self):
+        self.roster_fixture()
+        image = (await replies(self.bot.skland_box(event())))[0]
+        self.assertEqual(image[:4], b"\x89PNG")
+
     def rogue_fixture(self):
         self.card_fixtures()
         record = {

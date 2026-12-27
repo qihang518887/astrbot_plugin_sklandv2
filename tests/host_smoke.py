@@ -82,7 +82,7 @@ async def smoke(root: Path):
             event = AstrMessageEvent(text, msg, meta, group or "42")
             event.is_at_or_wake_command = True
             handlers = star_handlers_registry.get_handlers_by_module_name(plugin.module_path)
-            assert len(handlers) == 18, len(handlers)
+            assert len(handlers) == 19, len(handlers)
             hits = [h for h in handlers if all(f.filter(event, config) for f in h.event_filters)]
             assert len(hits) == 1, (text, len(hits))
             params = event.get_extra("parsed_params", {})
@@ -99,6 +99,8 @@ async def smoke(root: Path):
         assert "正整数" in (await command("sklandendgacha 2:endfield:1:2:3 0"))[0]
         assert "登录" in (await command("sklandrogue 界园 收藏1 1:arknights:55:1:55"))[0]
         assert "可选主题" in (await command("sklandrogue 未知"))[0]
+        assert "登录" in (await command("sklandbox 精2,满潜 1 1:arknights:55:1:55"))[0]
+        assert "筛选示例" in (await command("sklandbox 潜7"))[0]
         assert "登录" in (await command("sklandefwar -1 当前 1:endfield:66:2:12"))[0]
         assert "登录" in (await command("sklandsign 1:endfield:66:2:12"))[0]
         assert "格式" in (await command("sklandsign 1:"))[0]

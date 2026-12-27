@@ -13,7 +13,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools, register
 
-from . import rogue, war
+from . import rogue, roster, war
 from .accounts import (
     GROUPS,
     Accounts,
@@ -53,6 +53,7 @@ HELP = """🎮 森空岛 V2
 /sklandarkcard [角色码] · 方舟博士档案
 /sklandendcard [角色码] · 终末地管理员档案
 /sklandrogue [主题] [最近/收藏/页2/编号/收藏1] [角色码] · 集成战略
+/sklandbox [全部/精2,满潜/名:阿米娅] [页码] [角色码] · 方舟干员
 /sklandefwar [赛季] [轮换] [角色码] · 战争回响，-1 查上一赛季
 /sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
 /sklandarkgacha [角色码] · 明日方舟抽卡分析
@@ -74,7 +75,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.7.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.8.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -368,6 +369,24 @@ class SklandPluginV2(Star):
         if image:
             return event.chain_result([Comp.Image.fromBytes(image)])
         return event.plain_result(card.text())
+
+    @filter.command("sklandbox")
+    async def skland_box(
+        self, event: AstrMessageEvent, filters: str = "", page: str = "1", choice: str = ""
+    ):
+        try:
+            query = roster.Query.parse(filters, page)
+            owner = owner_of(event)
+            user, cred, role = await resolve_role(self.accounts, owner, "arknights", choice)
+            data = await self.api.get_ark_card(cred, role.uid)
+            name = (
+                role.nickname
+                if self.config.get("show_player_name", True)
+                else user.get("last_username")
+            )
+            yield await self._card_result(event, owner, user, query.report(data, role, name))
+        except ACCOUNT_ERRORS as exc:
+            yield event.plain_result(failure("查询方舟干员", exc))
 
     @filter.command("sklandrogue")
     async def skland_rogue(
