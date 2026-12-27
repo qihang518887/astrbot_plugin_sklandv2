@@ -14,7 +14,7 @@ import httpx
 package = ModuleType("_sync_plugin")
 package.__path__ = [str(Path(__file__).resolve().parents[1])]
 sys.modules[package.__name__] = package
-from _sync_plugin.exception import RequestException
+from _sync_plugin.exception import ClientConfigError, RequestException
 from _sync_plugin.gacha_sync import GachaSync
 from _sync_plugin.skland_api import Credential, SklandAPI, UserBinding
 
@@ -209,6 +209,49 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             with self.assertRaises(RequestException):
                 await self.api.get_account_id(cred)
+
+    async def test_client_setup_failure_and_recovery(self):
+        for error in (httpx.InvalidURL, ValueError, OSError, ImportError):
+            with patch.object(httpx, "AsyncClient", side_effect=error("private_marker")) as init:
+                for method, args in [(self.api.get_scan, ()), (self.api.get_ak_cookie, ("dummy",))]:
+                    with self.assertRaises(ClientConfigError) as caught:
+                        await method(*args)
+                    self.assertNotIn("private_marker", str(caught.exception))
+                    self.assertTrue(caught.exception.__suppress_context__)
+                self.assertEqual(init.call_count, 2)
+                for call in init.call_args_list:
+                    self.assertTrue(call.kwargs.get("trust_env", True))
+                self.assertIsNone(self.api._client)
+                self.assertNotIn(self.api._log_filter, logging.getLogger("httpx").filters)
+
+        def respond(request):
+            return httpx.Response(200, json={"status": 0, "data": {"scanId": "ready"}})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        with patch.object(httpx, "AsyncClient", return_value=client) as init:
+            self.assertEqual(await self.api.get_scan(), "ready")
+            self.assertEqual(await self.api.get_scan(), "ready")
+            init.assert_called_once()
+
+    async def test_malformed_authorization_payloads(self):
+        self.api.get_device_id = AsyncMock(return_value="device")
+        for data in (None, [], {"scanCode": 123, "token": {}, "code": " ", "scanId": False}):
+            self.api._request = AsyncMock(return_value={"data": data, "status": 0, "code": 0})
+            for method, args in [
+                (self.api.get_scan, ()),
+                (self.api.get_scan_status, ("id",)),
+                (self.api.get_token_by_scan_code, ("code",)),
+                (self.api.get_authorization, ("token",)),
+                (self.api.get_credential, ("code",)),
+                (self.api.get_grant_code, ("token", 1)),
+                (self.api.get_role_token, ("55", "grant")),
+            ]:
+                with self.assertRaises(RequestException):
+                    await method(*args)
+        self.api._request = AsyncMock(return_value={"status": 0, "data": {}})
+        self.assertIsNone(await self.api.get_scan_status("id"))
+        self.api._request.return_value = {"status": 0, "data": {"roleToken": "alternate"}}
+        self.assertEqual(await self.api.get_role_token("55", "grant"), "alternate")
 
     async def test_private_urls_and_error_messages_not_logged(self):
         def respond(request):

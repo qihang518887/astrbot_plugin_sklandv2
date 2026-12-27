@@ -25,7 +25,12 @@ from .accounts import (
 )
 from .cards import label, load_card
 from .config import configure_resources
-from .exception import LoginException, RequestException, UnauthorizedException
+from .exception import (
+    ClientConfigError,
+    LoginException,
+    RequestException,
+    UnauthorizedException,
+)
 from .gacha_sync import GachaSync
 from .gacha_view import GachaView
 from .render import renderer
@@ -69,6 +74,8 @@ def failure(action, exc):
     if isinstance(exc, BindingError):
         return str(exc)
     logger.warning(f"{action}失败：{type(exc).__name__}")
+    if isinstance(exc, ClientConfigError):
+        return f"{action}失败，请管理员检查 AstrBot 运行环境的代理和证书配置后重试"
     if isinstance(exc, (LoginException, UnauthorizedException)):
         return f"{action}失败，请私聊使用 /sklandqrcode 重新登录"
     if isinstance(exc, RequestException):
@@ -76,7 +83,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.11.2")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.11.3")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)

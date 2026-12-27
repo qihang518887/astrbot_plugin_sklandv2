@@ -18,7 +18,12 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from .exception import LoginException, RequestException, UnauthorizedException
+from .exception import (
+    ClientConfigError,
+    LoginException,
+    RequestException,
+    UnauthorizedException,
+)
 
 
 class _PrivateRequestFilter(logging.Filter):
@@ -154,6 +159,22 @@ class EndfieldCard:
     """终末地角色卡片数据"""
 
 
+def _new_client() -> httpx.AsyncClient:
+    try:
+        return httpx.AsyncClient(timeout=30.0)
+    except (httpx.InvalidURL, ValueError, OSError, ImportError):
+        # 代理异常可能携带认证信息；不拼接原异常，也不改用直连。
+        raise ClientConfigError("网络客户端初始化失败") from None
+
+
+def _auth_value(response: dict, key: str) -> str:
+    data = response.get("data")
+    value = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise RequestException("授权响应缺少有效字段")
+    return value
+
+
 class SklandAPI:
     """Skland API client with full functionality"""
 
@@ -165,7 +186,7 @@ class SklandAPI:
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=30.0)
+            self._client = _new_client()
             for name in ("httpx", "httpcore.http11"):
                 logging.getLogger(name).addFilter(self._log_filter)
         return self._client
@@ -202,6 +223,8 @@ class SklandAPI:
                 if not isinstance(payload, dict):
                     raise RequestException("接口响应格式异常")
                 return payload
+            except httpx.InvalidURL:
+                raise RequestException("请求地址异常") from None
             except ValueError:
                 raise RequestException("接口响应解析失败") from None
             except httpx.HTTPError:
@@ -371,7 +394,7 @@ class SklandAPI:
         if response.get("status") != 0:
             raise LoginException("账号授权失败，请重新登录")
 
-        return response["data"]["code"]
+        return _auth_value(response, "code")
 
     async def get_credential(self, authorization: str) -> Credential:
         did = await self.get_device_id()
@@ -387,8 +410,7 @@ class SklandAPI:
         if response.get("code") != 0:
             raise UnauthorizedException("获取登录凭证失败")
 
-        data = response["data"]
-        return Credential(token=data["token"], cred=data["cred"])
+        return Credential(token=_auth_value(response, "token"), cred=_auth_value(response, "cred"))
 
     def _get_signed_headers(
         self,
@@ -721,7 +743,7 @@ class SklandAPI:
         )
         if response.get("status") != 0:
             raise RequestException("获取二维码失败")
-        return response["data"]["scanId"]
+        return _auth_value(response, "scanId")
 
     async def get_scan_status(self, scan_id: str) -> str | None:
         """检查扫码状态"""
@@ -731,7 +753,10 @@ class SklandAPI:
         )
         if data.get("status") != 0:
             return None
-        return data["data"].get("scanCode")
+        payload = data.get("data")
+        if isinstance(payload, dict) and payload.get("scanCode") in (None, ""):
+            return None
+        return _auth_value(data, "scanCode")
 
     async def get_token_by_scan_code(self, scan_code: str) -> str:
         """通过扫码获取token"""
@@ -742,7 +767,7 @@ class SklandAPI:
         )
         if response.get("status") != 0:
             raise LoginException("扫码授权失败")
-        return response["data"]["token"]
+        return _auth_value(response, "token")
 
     async def get_grant_code(self, token: str, token_type: int = 0) -> str:
         """获取授权码"""
@@ -755,7 +780,7 @@ class SklandAPI:
         )
         if response.get("status") != 0:
             raise LoginException("获取授权码失败")
-        return response["data"]["code"] if token_type == 0 else response["data"]["token"]
+        return _auth_value(response, "code" if token_type == 0 else "token")
 
     async def get_role_token(self, uid: str, grant_code: str) -> str:
         """获取角色Token (使用 binding API)"""
@@ -765,22 +790,21 @@ class SklandAPI:
             headers={"User-Agent": USER_AGENT, "content-type": "application/json"},
             json_data={"uid": uid, "token": grant_code},
         )
-        data = response.get("data") or {}
-        token = data.get("token") or data.get("roleToken")
-        if response.get("code", 0) != 0 or response.get("status", 0) != 0 or not token:
+        if response.get("code", 0) != 0 or response.get("status", 0) != 0:
             raise UnauthorizedException("获取角色授权失败")
-        return token
+        data = response.get("data")
+        return _auth_value(response, "token" if isinstance(data, dict) and data.get("token") else "roleToken")
 
     async def get_ak_cookie(self, role_token: str) -> str:
         """获取明日方舟官网cookie (ak-user-center)"""
         # 登录响应会设置 Cookie，不应写入多账号共用的客户端。
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with _new_client() as client:
                 response = await client.post(
                     "https://ak.hypergryph.com/user/api/role/login",
                     json={"token": role_token},
                 )
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             raise RequestException("明日方舟登录请求失败") from None
         cookie = response.cookies.get("ak-user-center")
         try:

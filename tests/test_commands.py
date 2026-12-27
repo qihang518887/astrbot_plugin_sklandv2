@@ -107,6 +107,32 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("限制", (await replies(launch(event("q"))))[0])
         self.bot.api.get_scan.assert_not_awaited()
 
+    async def test_login_proxy_error_is_private_and_preserves_bindings(self):
+        api = self.bot.api
+        del api.get_authorization
+        api.get_device_id = AsyncMock(return_value="device")
+        before = copy.deepcopy(self.bot.db)
+        with (
+            patch.object(
+                self.api.httpx,
+                "AsyncClient",
+                side_effect=self.api.httpx.InvalidURL("private_proxy"),
+            ),
+            patch.object(self.main.logger, "warning") as logs,
+        ):
+            for command in (
+                self.bot.skland_qrcode(event("q")),
+                self.bot.skland_login(event("q"), "private_token"),
+            ):
+                result = await replies(command)
+                self.assertEqual(len(result), 1)
+                self.assertIn("代理和证书", result[0])
+                self.assertNotIn("private_", result[0])
+            self.assertNotIn("private_", str(logs.call_args_list))
+        self.assertEqual(before, self.bot.db)
+        api.get_credential.assert_not_awaited()
+        api.do_full_sign_in.assert_not_awaited()
+
     async def test_scan_and_token_share_binding_rules(self):
         self.bot.api.get_scan = AsyncMock(return_value="example")
         self.bot.api.get_scan_status = AsyncMock(return_value="authorized")

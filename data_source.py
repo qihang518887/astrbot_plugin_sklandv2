@@ -104,7 +104,7 @@ def _endfield(raw):
 def _client():
     try:
         return httpx.AsyncClient(timeout=30, follow_redirects=True)
-    except (httpx.InvalidURL, ValueError, OSError):
+    except (httpx.InvalidURL, ValueError, OSError, ImportError):
         logger.warning("卡池客户端初始化失败，请检查代理和证书配置")
         return nullcontext(None)
 
