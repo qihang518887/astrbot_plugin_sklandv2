@@ -11,6 +11,14 @@ TOPICS = {
     name: f"rogue_{i}"
     for i, name in enumerate(("傀影", "水月", "萨米", "萨卡兹", "界园", "黑流树海"), 1)
 }
+TOPIC_ITEMS = {
+    "rogue_1": "剧目",
+    "rogue_2": "符号认知",
+    "rogue_3": "密文板",
+    "rogue_4": "思绪",
+    "rogue_5": "通宝",
+    "rogue_6": "零件",
+}
 PAGE_SIZE = 5
 
 
@@ -58,7 +66,7 @@ def _lineup(record, key):
     return "、".join(label(c.get("name")) for c in rows(record.get(key)))
 
 
-def _detail(record, items):
+def _detail(record, items, topic_id):
     stats = [
         (name, label(record.get(key)))
         for name, key in (
@@ -75,7 +83,8 @@ def _detail(record, items):
             "行动记录",
             [
                 _heading(record),
-                _time(record.get("endTs")),
+                f"开始：{_time(record.get('startTs'))} · 结束：{_time(record.get('endTs'))}",
+                f"招募干员次数：{label(record.get('cntRecruitUpgrade'))}",
                 label(obj(record.get("band")).get("name")),
                 label(record.get("endingText") or record.get("lastStage")),
             ],
@@ -93,6 +102,15 @@ def _detail(record, items):
     if isinstance(relics, list) and relics:
         names = [label(obj(items.get(str(k))).get("name") or k) for k in relics]
         sections.append(("收藏品", ["、".join(names)]))
+    totems = []
+    for entry in rows(record.get("totemList")):
+        key = entry.get("id")
+        if not key:
+            continue
+        name = label(obj(items.get(str(key))).get("name") or key)
+        totems.append(f"{name} ×{label(entry.get('count'))}")
+    if totems:
+        sections.append((TOPIC_ITEMS.get(topic_id, "主题道具"), ["、".join(totems)]))
     tags = _lineup(record, "tagList")
     if tags:
         sections.append(("行动标签", [tags]))
@@ -121,7 +139,7 @@ def report(data, query, name, server):
         record = obj(records[n - 1])
         if not record:
             raise BindingError(f"查询失败：{kind}战绩 #{n} 数据异常，请尝试其他编号")
-        stats, sections = _detail(record, obj(data.get("itemInfo")))
+        stats, sections = _detail(record, obj(data.get("itemInfo")), topic_id)
         suffix = f"{kind} #{n}"
     else:
         pages = (len(records) + PAGE_SIZE - 1) // PAGE_SIZE

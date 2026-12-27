@@ -1208,9 +1208,41 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("5 分", await ask("6"))
                 self.assertIn("范围：1–6", await ask("收藏7"))
 
+    async def test_rogue_topic_items_and_action_times(self):
+        data = self.rogue_fixture()
+        data["itemInfo"]["t1"] = {"name": "测试道具"}
+        record = data["history"]["favourRecords"][0]
+        record.update(
+            startTs="1699996400000",
+            cntRecruitUpgrade=0,
+            totemList=[None, {}, {"id": "t1", "count": 2}, {"id": "t2", "count": 0}],
+        )
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            for topic, heading in zip(
+                ("傀影", "水月", "萨米", "萨卡兹", "界园", "黑流树海"),
+                ("剧目", "符号认知", "密文板", "思绪", "通宝", "零件"),
+                strict=True,
+            ):
+                text = (await replies(self.bot.skland_rogue(event(), topic, "收藏1")))[0]
+                self.assertIn(heading, text)
+                self.assertIn("测试道具 ×2、t2 ×0", text)
+                self.assertIn("招募干员次数：0", text)
+                self.assertIn("开始：2023-11-15 05:13 · 结束：2023-11-15 06:13", text)
+            data["topics"] = [{"id": "rogue_5", "isSelected": True}]
+            text = (await replies(self.bot.skland_rogue(event(), "当前", "收藏1")))[0]
+            self.assertIn("通宝", text)
+            text = (await replies(self.bot.skland_rogue(event(), "当前", "1")))[0]
+            self.assertIn("开始：—", text)
+            self.assertIn("招募干员次数：—", text)
+            self.assertNotIn("通宝", text)
+
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_rogue_png(self):
-        self.rogue_fixture()["history"]["records"][1] = None
+        history = self.rogue_fixture()["history"]
+        history["records"][1] = None
+        history["favourRecords"][0].update(
+            startTs="1699996400", cntRecruitUpgrade=4, totemList=[{"id": "t1", "count": 2}]
+        )
         for action in ("最近", "收藏1"):
             image = (await replies(self.bot.skland_rogue(event(), "水月", action)))[0]
             self.assertEqual(image[:4], b"\x89PNG")
