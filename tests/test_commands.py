@@ -2339,6 +2339,45 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("6★ 1（歪 —） · UP平均 —", output)
                     self.assertIn("甲", output)
 
+    def test_ef_page_boundary_keeps_progress_and_first_event(self):
+        pages = importlib.import_module(self.views.__package__ + ".ef_pages")
+
+        def records(kind, pool, count):
+            return [
+                {
+                    "_pool_type": kind,
+                    "poolId": pool,
+                    "poolVersion": 2,
+                    "charId": "x",
+                    "charName": f"{kind}{i:02d}",
+                    "rarity": 6,
+                    "seqId": i,
+                    "gachaTs": 1700000000000 + i * 1000,
+                }
+                for i in range(count, 0, -1)
+            ]
+
+        for before, count in ((8, 2), (7, 25), (6, 25), (5, 2)):
+            rows = records("Special", "special_x", before) + records("Rerun", "rerun_chr_x", count)
+            chunks = pages.pages(self.ef_view(rows))
+            self.assertEqual(len(chunks[0]), 1)
+            head, _, lines = chunks[1][0]
+            self.assertIn("第 2 期", head)
+            self.assertNotIn("续", head)
+            self.assertIn("系列累计付费", lines[0])
+            self.assertIn("首次付费 UP", lines[1])
+            self.assertIn("免费十连", lines[2])
+            self.assertIn(f"Rerun{count:02d}", lines[3])
+            self.assertEqual(len(chunks), 2 if count == 2 else 3)
+            if count > 2:
+                self.assertIn("第 2 期 · 续", chunks[2][0][0])
+            events = [
+                line for chunk in chunks for _, _, part in chunk for line in part if "Rerun" in line
+            ]
+            self.assertEqual(len(events), count)
+            for index, line in enumerate(events):
+                self.assertIn(f"Rerun{count - index:02d}", line)
+
     async def test_ef_pages(self):
         pages = importlib.import_module(self.views.__package__ + ".ef_pages")
         records = [
@@ -2362,6 +2401,12 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("有效页码", (await pages.render_page(view, 99))[1])
             for i in range(42):
                 self.assertEqual("".join(texts).count(f"角色{i:02d}"), 1)
+        if os.getenv("SKLAND_SCREENSHOT_TEST"):
+            records[0]["poolName"] = "重构寻访长系列名称" * 5
+            records[15]["charName"] = "测试长名称" * 12
+            image, fallback = await pages.render_page(self.ef_view(records), 2)
+            self.assertFalse(fallback)
+            self.assertTrue(image.startswith(b"\x89PNG"))
         self.assertIn("正整数", (await replies(self.bot.skland_endgacha(event(), "0")))[0])
 
     async def test_import_failure_never_merges(self):

@@ -47,6 +47,7 @@ def pages(view):
     # 先按完整历史算出各类统计和跨期进度，再按事件分页，续页保留池名及期次。
     result = [[]]
     remaining = 17 - len(view.categories)
+    page_size, header_size = 22, 3
     for category in view.categories:
         for series in category.pools:
             progress = series.rerun_progress
@@ -78,18 +79,23 @@ def pages(view):
                         lines.append(
                             f"按累计付费推算已解锁 {progress.free_ten_pulls_unlocked} 次免费十连"
                         )
+                # 短期次整体换页；长段首块至少保留系列进度和一个完整事件。
+                minimum = header_size + len(lines) + bool(period.events)
                 lines.extend(event_line(event) for event in period.events)
+                size = header_size + len(lines)
+                if result[-1] and (remaining < minimum or remaining < size <= page_size):
+                    result.append([])
+                    remaining = page_size
                 start = 0
                 while True:
-                    if remaining < 4:
-                        result.append([])
-                        remaining = 22
-                    part = lines[start : start + remaining - 3]
+                    part = lines[start : start + remaining - header_size]
                     result[-1].append((head + (" · 续" if start else ""), info, part))
-                    remaining -= 3 + len(part)
+                    remaining -= header_size + len(part)
                     start += len(part)
                     if start >= len(lines):
                         break
+                    result.append([])
+                    remaining = page_size
     return result
 
 
