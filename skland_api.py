@@ -933,9 +933,12 @@ class SklandAPI:
                 raise RequestException("获取终末地抽卡记录失败")
             items, more = self._page(response.get("data"))
             records.extend(draws(items, pool))
-            if not more:
+            # 非空末页也可能重放上一页；校验原始末项，不能用过滤赠礼后的记录判断。
+            if not items or (not more and "seq_id" not in params):
                 return records
             cursor = sequence(items[-1].get("seqId"))
             if "seq_id" in params and int(cursor) >= int(params["seq_id"]):
                 raise RequestException("终末地抽卡分页游标异常")
+            if not more:
+                return records
             params["seq_id"] = cursor

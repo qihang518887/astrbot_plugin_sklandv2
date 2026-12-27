@@ -216,6 +216,22 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(rows[0]["isFree"])
         self.assertEqual(self.api._request.await_args.kwargs["params"]["seq_id"], "30")
 
+    async def test_ef_replayed_last_page_and_same_second_retry(self):
+        draw = dict(pull(0), kind="draw", seqId="80", isFree=False)
+        older = dict(draw, seqId="72")
+        for repeated in (draw, dict(draw, seqId="081"), {"kind": "gift_weapon", "seqId": 80}):
+            self.api._request = AsyncMock(side_effect=[page(draw, more=True), page(repeated)])
+            with self.assertRaisesRegex(RequestException, "分页游标异常"):
+                await self.api.get_all_ef_gacha_records("x", "1", "Standard")
+        self.api._request = AsyncMock(side_effect=[page(draw, more=True), page(draw, older)])
+        rows = await self.api.get_all_ef_gacha_records("x", "1", "Standard")
+        for _ in range(2):
+            [(_, history)] = await self.sync.merge("one", [(self.ef, rows)])
+            self.assertEqual([item["seqId"] for item in history], ["80", "72"])
+        self.api._request = AsyncMock(side_effect=[page(draw, more=True), page()])
+        rows = await self.api.get_all_ef_gacha_records("x", "1", "Standard")
+        self.assertEqual(len(rows), 1)
+
     async def test_ef_bad_draw_aborts_before_merge(self):
         draw = dict(pull(1), kind="draw", seqId="8", isFree=False)
         for changes in (
