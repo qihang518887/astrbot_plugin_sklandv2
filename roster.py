@@ -114,8 +114,16 @@ class Query:
                 q.tag_groups.add(frozenset(tags))
             elif re.fullmatch("精[012]", term):
                 q.phases.add(int(term[-1]))
-            elif re.fullmatch("潜[1-6]", term) or term == "满潜":
-                q.potentials.add(6 if term == "满潜" else int(term[-1]))
+            elif term == "满潜":
+                q.potentials.add(6)
+            elif term.startswith("潜"):
+                match = re.fullmatch(r"潜能?([1-6])(?:-([1-6]))?", term)
+                if not match:
+                    raise BindingError("潜能请填 1 到 6。筛选示例：/sklandbox 精2,潜3-6")
+                low, high = int(match[1]), int(match[2] or match[1])
+                if low > high:
+                    raise BindingError("潜能范围应从低到高，例如潜3-6")
+                q.potentials.update(range(low, high + 1))
             elif term.startswith("名:") and term[2:] and not q.name:
                 q.name = term[2:].casefold()
             elif term in ("获取", "练度", "实装") and not q.order:

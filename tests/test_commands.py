@@ -1258,6 +1258,31 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("无法判断", await ask("一星"))
             self.assertIn("补充名称", await ask("近卫,名:补充"))
 
+    async def test_roster_potential_ranges(self):
+        self.roster_fixture()
+
+        async def ask(query):
+            return (await replies(self.bot.skland_box(event(), query, "1", "1:arknights:55:1:55")))[
+                0
+            ]
+
+        for invalid in ("潜6-3", "潜能0-5", "潜3-7", "潜2-", "潜3-4-5"):
+            self.assertIn("潜3-6", await ask(invalid))
+        self.assertIn("未持有不能", await ask("未持有,潜3-6"))
+        self.bot.api.get_ark_card.assert_not_awaited()
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            result = await ask("潜能3-5，潜5-6,满潜,获取")
+            self.assertIn("符合：11", result)
+            for output in (result, render.await_args.args[0]):
+                self.assertIn("char_16", output)
+                self.assertIn("干员02", output)
+                self.assertIn("干员05", output)
+                self.assertNotIn("干员01", output)
+            self.assertEqual(await ask("精2,潜3-6"), await ask("精2,潜3,潜4,潜5,满潜"))
+            self.assertEqual(await ask("潜能1-1"), await ask("潜1"))
+
     async def test_roster_query(self):
         await self.add_second()
         data = self.roster_fixture()
