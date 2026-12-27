@@ -1466,6 +1466,52 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("成员01", await ask("展示页2", role))
             self.assertIn("多个角色", await ask())
 
+    def endfield_domain_fixture(self):
+        self.bot.api.get_endfield_card.return_value["domain"] = [
+            {
+                "domainId": "domain_1",
+                "level": 5,
+                "moneyMgr": {"count": "0", "total": "100000"},
+                "settlements": [
+                    {"name": "据点甲", "level": 2, "remainMoney": "0", "moneyMax": "500"},
+                    {"id": "site_b", "level": 0, "remainMoney": "41"},
+                ],
+            },
+            {"domainId": "domain_2", "level": 0},
+        ]
+
+    async def test_endcard_domain_progress(self):
+        self.card_fixtures()
+        self.endfield_domain_fixture()
+        request = self.bot.api.get_endfield_card
+        data = request.return_value
+        data["domain"].extend({"domainId": f"domain_{i}"} for i in range(3, 10))
+        data["domain"].append({"domainId": "domain_10", "name": "新地区"})
+        data["weeklyMission"] = {"score": 0, "total": 80}
+        data["chars"] *= 9
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            result = await replies(self.bot.skland_endcard(event(), "页2", "1:endfield:66:2:12"))
+        request.assert_awaited_once()
+        for output in (result[0], render.await_args.args[0]):
+            for value in (
+                "探索等级 3",
+                "60 / 100",
+                "0 / 80",
+                "四号谷地",
+                "调度券 0 / 100000",
+                "据点甲 · Lv.2 · 余额 0 / 500",
+                "site_b · Lv.0 · 余额 41 / —",
+                "武陵",
+                "domain_9",
+                "新地区",
+                "第 2/2 页",
+            ):
+                self.assertIn(value, output)
+            self.assertEqual(output.count("据点甲"), 1)
+            self.assertNotIn("domain_10", output)
+
     async def test_unbind_during_card_render(self):
         self.card_fixtures()
 
@@ -1582,6 +1628,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_profile_png(self):
         self.ark_facility_fixture()
+        self.endfield_domain_fixture()
         for cmd in (
             self.bot.skland_arkcard(event()),
             self.bot.skland_endcard(event(), "1:endfield:66:2:12"),

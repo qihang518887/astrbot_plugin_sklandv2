@@ -250,6 +250,24 @@ def endfield_team(data, show_all, page):
     return f"{title}与武器 · 第 {page}/{pages} 页", team
 
 
+def _endfield_domains(data):
+    names = {"domain_1": "四号谷地", "domain_2": "武陵"}
+    for domain in rows(data.get("domain")):
+        key = label(domain.get("domainId"))
+        name = label(domain.get("name"))
+        title = names.get(key, key) if name == "—" else name
+        lines = [f"地区发展 · Lv.{label(domain.get('level'))}"]
+        if obj(domain.get("moneyMgr")):
+            lines.append("调度券 " + ratio(domain, "moneyMgr", "count"))
+        for site in rows(domain.get("settlements")):
+            site_name = label(site.get("name") or site.get("id"))
+            line = f"{site_name} · Lv.{label(site.get('level'))}"
+            if "remainMoney" in site or "moneyMax" in site:
+                line += f" · 余额 {label(site.get('remainMoney'))} / {label(site.get('moneyMax'))}"
+            lines.append(line)
+        yield title, lines
+
+
 def endfield(data, name, server, show_all=False, page=1):
     base = data["base"]
     stats = [
@@ -262,11 +280,8 @@ def endfield(data, name, server, show_all=False, page=1):
     ]
     progress = [
         "主线 " + label(obj(base.get("mainMission")).get("description")),
-        "世界等级 " + label(base.get("worldLevel")),
+        "探索等级 " + label(base.get("worldLevel")),
         "通行证 " + ratio(data, "bpSystem", "curLevel", "maxLevel"),
-    ]
-    domains = [
-        f"{label(d.get('name'))} · Lv.{label(d.get('level'))}" for d in rows(data.get("domain"))[:8]
     ]
     return Card(
         "明日方舟：终末地",
@@ -274,7 +289,7 @@ def endfield(data, name, server, show_all=False, page=1):
         server,
         label(base.get("level")),
         stats,
-        [("探索进度", progress), ("地区发展", domains), endfield_team(data, show_all, page)],
+        [("探索进度", progress), *_endfield_domains(data), endfield_team(data, show_all, page)],
         True,
     )
 
