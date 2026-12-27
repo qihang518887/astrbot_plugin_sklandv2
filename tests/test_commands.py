@@ -476,10 +476,72 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         g = self.main.garrison
         path = self.bot.history.path.with_name("scope.sqlite3")
         record = g.Match(id="same", activityId="a", gameStartTs=10, gameEndTs=30)
-        self.assertEqual(g.archive(path, "u", "r", "a", [record, record]), (1, 20, 0, 0))
+        totals, rows = g.archive(path, "u", "r", "a", [record, record], overview=True)
+        self.assertEqual(totals, (1, 20, 0, 0))
+        self.assertEqual(len(rows), 1)
         for scope in [("u", "r", "b"), ("other", "r", "a"), ("u", "other", "a")]:
-            self.assertEqual(g.archive(path, *scope, [])[0], 0)
-        self.assertEqual(g.archive(path, "u", "r", "b", [record])[0], 0)
+            self.assertEqual(
+                g.archive(path, *scope, [], overview=True), ((0, None, None, None), [])
+            )
+        self.assertEqual(
+            g.archive(path, "u", "r", "b", [record], overview=True), ((0, None, None, None), [])
+        )
+
+    def test_garrison_legacy_upgrade(self):
+        import sqlite3
+        from contextlib import closing
+
+        g = self.main.garrison
+        path = self.bot.history.path.with_name("legacy-garrison.sqlite3")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("""CREATE TABLE matches(owner TEXT, role TEXT, activity TEXT, match_id TEXT,
+                seconds INTEGER,bosses INTEGER,hidden INTEGER,PRIMARY KEY(owner,role,activity,match_id)) WITHOUT ROWID""")
+            db.execute("INSERT INTO matches VALUES ('u','r','a','old',10,2,1)")
+
+        def merge(*records):
+            return g.archive(path, "u", "r", "a", records, overview=True)
+
+        self.assertEqual(merge(), ((1, 10, 2, 1), []))
+        recent = g.Match(id="new", gameStartTs=1, gameEndTs=21, bandId="x", completeState=1)
+        totals, rows = merge(recent, recent)
+        self.assertEqual(totals, (2, 30, 2, 1))
+        self.assertEqual(len(rows), 1)
+        self.assertIn("100.0%", g.preferences(rows, "a", {})[0][1][0])
+        old = g.Match(id="old", bandId="x", completeState=0)
+        _, rows = merge(old)
+        self.assertEqual(len(rows), 2)
+        self.assertIn("50.0%", g.preferences(rows, "a", {})[0][1][0])
+        old.completeState = 1
+        _, rows = merge(old)
+        self.assertIn("2 局 · 2 胜", g.preferences(rows, "a", {})[0][1][0])
+
+    async def test_garrison_preferences(self):
+        history = self.garrison_fixture()
+        first = history["records"][0]
+        first["completeState"] = 0
+        first["bondInfo"] = [
+            {"bondId": "zero", "activate": 1, "layer": 0},
+            {"bondId": "dup", "activate": 1, "layer": 3},
+            {"bondId": "dup", "activate": 1, "layer": 1},
+            {"bondId": "inactive", "activate": 0, "layer": 6},
+        ]
+        history["records"][1]["bondInfo"] = [{"bondId": "dup", "activate": 1, "layer": 2}]
+        history["favourRecords"][0]["bandId"] = "favorite"
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            for action in ("最近", "收藏"):
+                text = (await replies(self.bot.skland_garrison(event(), action)))[0]
+                for word in (
+                    "已采集 5/5",
+                    "旧策略 · 5 局 · 4 胜 · 胜率 80.0%",
+                    "dup · 2 局 · 最高 3 层",
+                    "zero · 1 局 · 最高 0 层",
+                ):
+                    self.assertIn(word, text)
+                self.assertNotIn("inactive", text)
+                self.assertNotIn("favorite · 1 局", text)
+            self.assertNotIn(
+                "常用策略", (await replies(self.bot.skland_garrison(event(), "页2")))[0]
+            )
 
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_garrison_png(self):

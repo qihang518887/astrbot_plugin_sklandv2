@@ -1,7 +1,9 @@
 """卫戍协议：按版本解析实时战绩，归档只保留普通对局的累计指标。"""
 
 import asyncio
+import json
 import sqlite3
+from collections import Counter
 from contextlib import closing
 
 from pydantic import BaseModel, Field, ValidationError
@@ -14,6 +16,12 @@ from .exception import RequestException
 class Boss(BaseModel):
     isKilled: bool = False
     isHidden: bool = False
+
+
+class Bond(BaseModel):
+    bondId: str = ""
+    layer: int = 0
+    activate: int = 0
 
 
 class Match(BaseModel):
@@ -32,7 +40,7 @@ class Match(BaseModel):
     killCnt: int = 0
     acBossInfo: list[Boss] = Field(default_factory=list)
     chessSquad: list[dict] = Field(default_factory=list)
-    bondInfo: list[dict] = Field(default_factory=list)
+    bondInfo: list[Bond] = Field(default_factory=list)
 
     @property
     def seconds(self):
@@ -44,35 +52,93 @@ class Match(BaseModel):
         killed = [b for b in self.acBossInfo if b.isKilled]
         return self.id, self.seconds, len(killed), sum(b.isHidden for b in killed)
 
+    def preference_row(self):
+        layers = {}
+        for bond in self.bondInfo:
+            if bond.activate and bond.bondId.strip():
+                layers[bond.bondId] = max(layers.get(bond.bondId, bond.layer), bond.layer)
+        return (
+            self.id,
+            self.versionId,
+            self.bandId.strip(),
+            self.completeState == 1,
+            json.dumps(layers),
+        )
+
 
 class History(BaseModel):
     records: list[Match] = Field(default_factory=list)
     favourRecords: list[Match] = Field(default_factory=list)
 
 
-def archive(path, owner, role, activity, records):
+def preferences(rows, activity, tables):
+    uses, wins, activations = Counter(), Counter(), Counter()
+    highest, names = {}, {}
+    for version, band, won, encoded in rows:
+        resources = tables.get((activity, version), {})
+        if band:
+            uses[band] += 1
+            wins[band] += won
+            names.setdefault(("bandInfo", band), title(resources, "bandInfo", band))
+        try:
+            layers = json.loads(encoded)
+        except json.JSONDecodeError as exc:
+            raise sqlite3.DataError("卫戍盟约归档异常") from exc
+        for key, layer in layers.items():
+            activations[key] += 1
+            highest[key] = max(highest.get(key, layer), layer)
+            names.setdefault(("bondInfo", key), title(resources, "bondInfo", key))
+    strategies = [
+        f"{names['bandInfo', key]} · {count} 局 · {wins[key]} 胜 · 胜率 {wins[key] / count:.1%}"
+        for key, count in uses.most_common(5)
+    ]
+    bonds = [
+        f"{names['bondInfo', key]} · {count} 局 · 最高 {highest[key]} 层"
+        for key, count in activations.most_common(5)
+    ]
+    return [(key, lines) for key, lines in [("常用策略", strategies), ("常用盟约", bonds)] if lines]
+
+
+def archive(path, owner, role, activity, records, *, overview=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     key = owner, role, activity
+    current = [r for r in records if not r.activityId or r.activityId == activity]
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS matches (
             owner TEXT, role TEXT, activity TEXT, match_id TEXT, seconds INTEGER,
             bosses INTEGER, hidden INTEGER, PRIMARY KEY(owner,role,activity,match_id)
         ) WITHOUT ROWID""")
+        # 独立扩展表使旧版仍可读取原表；不为已滑出接口窗口的旧局构造偏好。
+        db.execute("""CREATE TABLE IF NOT EXISTS preferences (
+            owner TEXT, role TEXT, activity TEXT, match_id TEXT, version TEXT,
+            band TEXT, won INTEGER, layers TEXT, PRIMARY KEY(owner,role,activity,match_id)
+        )""")
         db.executemany(
             """INSERT INTO matches VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET
             seconds=excluded.seconds, bosses=excluded.bosses, hidden=excluded.hidden
             WHERE seconds IS NOT excluded.seconds OR bosses != excluded.bosses OR hidden != excluded.hidden""",
-            (
-                (*key, *r.archive_row())
-                for r in records
-                if not r.activityId or r.activityId == activity
-            ),
+            ((*key, *r.archive_row()) for r in current),
         )
-        return db.execute(
+        db.executemany(
+            """INSERT INTO preferences VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET
+            version=excluded.version, band=excluded.band, won=excluded.won, layers=excluded.layers
+            WHERE version != excluded.version OR band != excluded.band
+               OR won != excluded.won OR layers != excluded.layers""",
+            ((*key, *r.preference_row()) for r in current),
+        )
+        totals = db.execute(
             """SELECT count(*), CASE WHEN count(seconds)=count(*) THEN sum(seconds) END,
             sum(bosses),sum(hidden) FROM matches WHERE owner=? AND role=? AND activity=?""",
             key,
         ).fetchone()
+        if not overview:
+            return totals, []
+        rows = db.execute(
+            """SELECT version,band,won,layers FROM preferences
+            WHERE owner=? AND role=? AND activity=? ORDER BY rowid""",
+            key,
+        ).fetchall()
+        return totals, rows
 
 
 def duration(seconds):
@@ -82,14 +148,15 @@ def duration(seconds):
     return f"{hours:02}:{rest // 60:02}:{rest % 60:02}"
 
 
-def section(index, record, resources, detail):
-    def title(table, key, field="name"):
-        return label(obj(obj(resources.get(table)).get(str(key))).get(field) or key)
+def title(resources, table, key, field="name"):
+    return label(obj(obj(resources.get(table)).get(str(key))).get(field) or key)
 
+
+def section(index, record, resources, detail):
     state = "完成" if record.completeState == 1 else "中断"
     head = f"#{index} · {label(record.mode)} · {state}"
     lines = [
-        f"策略 {title('bandInfo', record.bandId)} · {record.passRound} 回合 · {duration(record.seconds)}",
+        f"策略 {title(resources, 'bandInfo', record.bandId)} · {record.passRound} 回合 · {duration(record.seconds)}",
         f"奖杯 {record.trophyAfter}（{record.trophyAfter - record.trophyBefore:+}）",
     ]
     if detail:
@@ -97,12 +164,12 @@ def section(index, record, resources, detail):
         squad = [
             label(obj(c.get("chessInfo")).get("charName"))
             if obj(c.get("chessInfo")).get("charName")
-            else title("chessInfo", c.get("chessId") or c.get("charId"), "charName")
+            else title(resources, "chessInfo", c.get("chessId") or c.get("charId"), "charName")
             for c in record.chessSquad
         ]
         bonds = [
-            f"{title('bondInfo', b.get('bondId'))} {label(b.get('layer'))}层"
-            for b in record.bondInfo
+            f"{title(resources, 'bondInfo', b.bondId)} {b.layer}层"
+            for b in sorted(record.bondInfo, key=lambda b: b.layer, reverse=True)
         ]
         if squad:
             lines.append("阵容：" + "、".join(squad))
@@ -130,10 +197,11 @@ async def load(accounts, path, owner, user, cred, role, query, name):
         history = History.model_validate(obj(data).get("history"))
     except ValidationError:
         raise RequestException("卫戍战绩异常") from None
+    overview = not query.detail and query.number == 1
     async with accounts.lock:
         await accounts.require(owner, user)
-        total, seconds, bosses, hidden = await asyncio.to_thread(
-            archive, path, owner, role.role_key(), activity, history.records
+        (total, seconds, bosses, hidden), rows = await asyncio.to_thread(
+            archive, path, owner, role.role_key(), activity, history.records, overview=overview
         )
     career = obj(data.get("career"))
     stats = [
@@ -154,6 +222,9 @@ async def load(accounts, path, owner, user, cred, role, query, name):
     kind = "收藏" if query.favorites else "最近"
     pages = (len(records) + 3) // 4
     sections = []
+    if total and overview:
+        sections.append(("本期偏好", [f"已采集 {len(rows)}/{total} 局普通战绩"]))
+        sections.extend(await asyncio.to_thread(preferences, rows, activity, tables))
     if not records:
         sections.append((kind, [f"暂无{kind}战绩"]))
     elif query.detail and query.number > len(records):
