@@ -1543,6 +1543,63 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(periods[0].events[0].six_stars[0].pity_count, 2)
         self.assertIsNone(cats["rerun_weapon"].pools[0].rerun_progress.paid_count)
 
+    @staticmethod
+    def weapon_batch(start, size=10, version=1, step=1):
+        return [
+            {
+                "_pool_type": "Weapon",
+                "_item_type": "weapon",
+                "poolId": "rerun_wpn_a",
+                "gachaTs": 1700000000000,
+                "seqId": start + i * step,
+                "poolVersion": version,
+                "weaponId": "w",
+                "rarity": 4,
+            }
+            for i in range(size)
+        ]
+
+    def test_rerun_claim_cost_and_cross_period_rewards(self):
+        for step in (1, 3):
+            records = self.weapon_batch(1, 20, step=step)
+            records.append(dict(records[-1], seqId=100, rarity=6, isFree=True))
+            view = self.ef_view(records)
+            series = view.categories[0].pools[0]
+            self.assertEqual(series.periods[0].pity_count, 2)
+            self.assertEqual(series.rerun_progress.paid_count, 2)
+            self.assertEqual(view.record.weapon_arsenal_quota_consumed, 3960)
+            self.assertEqual(view.record.arsenal_quota_net, -3960)
+        for count, reward in ((10, "UP武器"), (18, "补充武库箱")):
+            records = self.weapon_batch(1, (count - 2) * 10) + self.weapon_batch(200, 20, 2)
+            for row in records:
+                if row["seqId"] % 30 == 1 and row["poolVersion"] == 1:
+                    row["rarity"] = 6
+            view = self.ef_view(records)
+            series = view.categories[0].pools[0]
+            self.assertEqual(series.periods[0].pity_count, 2)
+            self.assertEqual(series.rerun_progress.next_reward_name, reward)
+            self.assertEqual(series.rerun_progress.reward_remaining, 8)
+            self.assertEqual(view.record.weapon_arsenal_quota_consumed, 1980 * count)
+
+    async def test_partial_weapon_cost_is_unknown_even_with_other_pools(self):
+        pages = importlib.import_module(self.views.__package__ + ".ef_pages")
+        ordinary = [dict(r, poolId="weapon_a") for r in self.weapon_batch(100)]
+        current = self.weapon_batch(20, version=2)
+        for version, pity in ((None, None), (1, 1)):
+            view = self.ef_view(self.weapon_batch(1, 5, version) + current + ordinary)
+            series = next(c for c in view.categories if c.key == "rerun_weapon").pools[0]
+            self.assertEqual(series.periods[0].pity_count, pity)
+            self.assertIsNone(series.rerun_progress.reward_remaining)
+            self.assertIsNone(view.record.weapon_arsenal_quota_consumed)
+            self.assertIsNone(view.record.arsenal_quota_net)
+            with patch.object(
+                pages.renderer, "render_template", AsyncMock(return_value=None)
+            ) as render:
+                _, text = await pages.render_page(view, 1)
+                self.assertIn("获得 0 · 消耗 — · 净值 —", text)
+                self.assertIn("消耗 — · 净值 —", render.await_args.args[1]["overview"][-1][1])
+        self.assertEqual(self.ef_view(ordinary).record.weapon_arsenal_quota_consumed, 1980)
+
     async def test_ef_range_per_category_and_series(self):
         self.card_fixtures()
         bot = self.bot

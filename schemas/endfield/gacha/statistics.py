@@ -264,14 +264,21 @@ class EfGroupedGachaRecord(BaseModel):
         return sum(pool.arsenal_quota_earned for pool in self.char_pools)
 
     @property
-    def weapon_arsenal_quota_consumed(self) -> int:
+    def weapon_arsenal_quota_consumed(self) -> int | None:
         """武器池武库配额消耗总计（每十连 1980）"""
-        return sum(pool.arsenal_quota_consumed for pool in self.weapon_pools)
+        total = 0
+        for pool in self.weapon_pools:
+            cost = pool.arsenal_quota_consumed
+            if cost is None:
+                return None
+            total += cost
+        return total
 
     @property
-    def arsenal_quota_net(self) -> int:
+    def arsenal_quota_net(self) -> int | None:
         """武库配额净值（角色池产出 - 武器池消耗）"""
-        return self.char_arsenal_quota_earned - self.weapon_arsenal_quota_consumed
+        cost = self.weapon_arsenal_quota_consumed
+        return None if cost is None else self.char_arsenal_quota_earned - cost
 
     # ── STANDARD 保底（80抽小保底，独立） ──
 

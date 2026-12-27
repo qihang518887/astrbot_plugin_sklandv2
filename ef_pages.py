@@ -97,7 +97,7 @@ async def render_page(view, page, *, pools=slice(None)):
         overview.append(
             (
                 "武库配额估算",
-                f"获得 {record.char_arsenal_quota_earned} · 消耗 {record.weapon_arsenal_quota_consumed} · 净值 {record.arsenal_quota_net}",
+                f"获得 {record.char_arsenal_quota_earned} · 消耗 {known(record.weapon_arsenal_quota_consumed)} · 净值 {known(record.arsenal_quota_net)}",
             )
         )
     groups = chunks[page - 1]

@@ -153,11 +153,13 @@ class EfGachaPoolInfo(BaseModel):
         )
 
     @property
-    def ten_pull_count(self) -> int:
+    def ten_pull_count(self) -> int | None:
         """该卡池的十连次数（武器池专用）
 
-        同一 gachaTs 内连续 seqId 的非免费抽卡视为同一次十连。
+        普通武器沿用同秒连续序号；重构武器与系列申领进度共用完整批次。
         """
+        if self.is_rerun and self.pool_category == "weapon":
+            return self.rerun_weapon_claim_count
         ten_pulls: set[tuple[int, int]] = set()
         for group in self.records:
             paid = [p for p in group.pulls if not p.is_free]
@@ -239,12 +241,13 @@ class EfGachaPoolInfo(BaseModel):
         return count
 
     @property
-    def arsenal_quota_consumed(self) -> int:
+    def arsenal_quota_consumed(self) -> int | None:
         """该卡池消耗的武库配额总数（武器池专用）
 
         每次十连消耗 1980 武库配额。
         """
-        return self.ten_pull_count * WEAPON_TEN_PULL_COST
+        count = self.ten_pull_count
+        return None if count is None else count * WEAPON_TEN_PULL_COST
 
     # ── 保底（排除 isFree） ──
 
