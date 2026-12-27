@@ -1,0 +1,125 @@
+"""Run in a fresh interpreter with AstrBot on PYTHONPATH. Never use a live bot's data."""
+
+import asyncio
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+
+async def smoke(root: Path):
+    from astrbot.core import db_helper
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
+    from astrbot.core.platform.message_type import MessageType
+    from astrbot.core.platform.platform_metadata import PlatformMetadata
+    from astrbot.core.star.star_manager import (
+        AstrBotConfig,
+        Context,
+        PipInstaller,
+        PluginManager,
+        star_handlers_registry,
+    )
+
+    import astrbot
+
+    source = Path(__file__).resolve().parents[1]
+    name = source.name
+    print("AstrBot", astrbot.__version__, name)
+    target = root / "data" / "plugins" / name
+    target.mkdir(parents=True)
+    for file in [
+        *source.glob("*.py"),
+        source / "metadata.yaml",
+        source / "_conf_schema.json",
+        source / "requirements.txt",
+    ]:
+        shutil.copyfile(file, target / file.name)
+    for folder in ("schemas", "templates"):
+        shutil.copytree(
+            source / folder, target / folder, ignore=shutil.ignore_patterns("__pycache__")
+        )
+    (root / "data" / "config").mkdir(exist_ok=True)
+    await db_helper.initialize()
+    try:
+        config = AstrBotConfig()
+        meta = PlatformMetadata("test", "local only", "test-instance")
+        adapter = SimpleNamespace(meta=lambda: meta, send_by_session=AsyncMock())
+        platforms = SimpleNamespace(platform_insts=[adapter])
+        ctx = Context(
+            event_queue=asyncio.Queue(),
+            config=config,
+            db=db_helper,
+            provider_manager=None,
+            platform_manager=platforms,
+            conversation_manager=None,
+            message_history_manager=None,
+            persona_manager=None,
+            astrbot_config_mgr=SimpleNamespace(get_conf=lambda umo: config),
+            knowledge_base_manager=None,
+            cron_manager=None,
+        )
+        installer = PipInstaller("")
+        installer.install = AsyncMock(
+            side_effect=AssertionError("Dependency installation disabled")
+        )
+        manager = PluginManager(ctx, config, installer)
+        assert Path(manager.plugin_store_path).resolve() == target.parent
+        ok, err = await manager.load(specified_dir_name=name, specified_reserved=False)
+        assert ok, err
+        plugin = ctx.get_registered_star(name)
+        bot = plugin.star_cls
+        assert bot.scheduler.running and bot.config["max_users"] == 0
+
+        async def command(text, group=""):
+            msg = AstrBotMessage()
+            msg.type = MessageType.GROUP_MESSAGE if group else MessageType.FRIEND_MESSAGE
+            msg.sender = MessageMember("42", "test")
+            msg.group_id = group
+            msg.message = []
+            event = AstrMessageEvent(text, msg, meta, group or "42")
+            event.is_at_or_wake_command = True
+            handlers = star_handlers_registry.get_handlers_by_module_name(plugin.module_path)
+            assert len(handlers) == 12, len(handlers)
+            hits = [h for h in handlers if all(f.filter(event, config) for f in h.event_filters)]
+            assert len(hits) == 1, (text, len(hits))
+            params = event.get_extra("parsed_params", {})
+            return [reply.chain[0].text async for reply in hits[0].handler(event, **params)]
+
+        assert "/sklandstatus" in (await command("skland"))[0]
+        assert "私聊" in (await command("sklandlogin dummy", "77"))[0]
+        assert "订阅" in (await command("sklandgroup", "77"))[0]
+        assert "暂无" in (await command("sklandstatus", "77"))[0]
+        ok, err = await manager.reload(name)
+        assert ok, err
+        await asyncio.sleep(0)
+        assert not bot.scheduler.running
+        plugin = ctx.get_registered_star(name)
+        assert plugin.star_cls is not bot and plugin.star_cls.scheduler.running
+        assert "取消" in (await command("sklandgroup", "77"))[0]
+        from unittest.mock import patch
+
+        with patch.object(astrbot.logger, "warning") as warning:
+            await plugin.star_cls._notify("test-instance:FriendMessage:42", "ok")
+            warning.assert_not_called()
+        adapter.send_by_session.assert_awaited_once()
+        session, chain = adapter.send_by_session.await_args.args
+        assert session.session_id == "42" and chain.chain[0].text == "ok"
+        await manager._terminate_plugin(plugin)
+        await asyncio.sleep(0)
+        assert not plugin.star_cls.scheduler.running
+        installer.install.assert_not_called()
+        print("PASS: load, commands, KV, reload, notification, shutdown")
+    finally:
+        await db_helper.engine.dispose()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="skland-host-") as tmp:
+        os.environ["ASTRBOT_ROOT"] = tmp
+        os.environ["ASTRBOT_RELOAD"] = "0"
+        sys.path.insert(0, tmp)
+        asyncio.run(smoke(Path(tmp)))

@@ -1,6 +1,6 @@
 name: astrbot_plugin_sklandv2
-display_name: 森空岛V2
-desc: 森空岛签到和数据查询插件(明日方舟/终末地)，从nonebot-plugin-skland移植
+display_name: 森空岛助手
+desc: 私聊扫码绑定森空岛账号，为明日方舟和终末地自动签到，按角色保存抽卡历史、生成分析图，支持群聊签到汇总。
 version: v2.1.0
 author: qihang518887
 repo: https://github.com/qihang518887/astrbot_plugin_sklandv2

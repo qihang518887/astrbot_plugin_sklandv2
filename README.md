@@ -1,8 +1,8 @@
-# AstrBot Plugin - 森空岛V2
+# 森空岛助手｜明日方舟与终末地 · AstrBot 插件
 
-基于 [nonebot-plugin-skland](https://github.com/GuGuMur/nonebot-plugin-skland) 移植的 AstrBot 森空岛插件，支持明日方舟和终末地。
+私聊扫码绑定森空岛账号，定时为明日方舟和终末地签到，按角色保存抽卡历史并生成分析图。群聊可订阅每日签到汇总。
 
-保留了原插件的 Jinja2 模板渲染风格，使用 Playwright 生成抽卡分析图片。
+移植自 [nonebot-plugin-skland](https://github.com/FrostN0v0/nonebot-plugin-skland)，保留 Jinja2 模板风格，使用 Playwright 生成图片。
 
 ## 功能
 
@@ -111,6 +111,8 @@ playwright install chromium
 ## 离线验证
 
 在已具备插件依赖的环境中，从插件目录执行 `python -B -m unittest discover -s tests -v`。设置进程环境变量 `SKLAND_SCREENSHOT_TEST=1` 可增加真实无头 Chromium 截图验证，要求浏览器已安装且临时目录可写。测试使用模拟宿主、模拟接口和临时数据库，不需要真实账号。
+
+如需验证真实宿主兼容性，在已具备 AstrBot 及插件依赖的环境中单独运行 `python -B tests/host_smoke.py`。使用源码时将 AstrBot 仓库根目录放入当前进程的 `PYTHONPATH`。脚本在临时目录内验证插件加载、命令路由、KV 持久化、热重载、通知和卸载；平台发送端为本地替身，不会向真实用户发消息。
 
 ## 数据来源
 
