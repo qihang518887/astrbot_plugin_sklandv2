@@ -95,6 +95,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         }
         self.bot.api.get_authorization = AsyncMock(return_value="auth")
         self.bot.api.get_credential = AsyncMock(return_value=object())
+        self.bot.api.get_account_id = AsyncMock(return_value="101")
         self.bot.api.get_binding_list = AsyncMock(return_value=[])
         self.bot.api.do_full_sign_in = AsyncMock(return_value=([], ""))
 
@@ -128,6 +129,102 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             await accounts.bind(b, "fake", expected_b)
         self.assertEqual(len(await accounts.active()), 2)
 
+    async def add_second(self):
+        self.bot.config["max_users"] = 1
+        self.bot.api.get_account_id.side_effect = ["202", "101"]
+        text = (await replies(self.bot.skland_login(event(), "second")))[0]
+        self.assertIn("当前账号 2", text)
+        self.bot.api.get_account_id.side_effect = None
+        return self.main.owner_of(event())
+
+    async def test_account_refresh_switch_and_confirm(self):
+        owner = await self.add_second()
+        accounts = self.bot.accounts
+        await replies(self.bot.skland_login(event(), "refreshed"))
+        self.assertEqual((await accounts.require(owner))["token"], "refreshed")
+        self.assertEqual((await accounts.require(owner, slot="2"))["token"], "second")
+        self.assertEqual(len((await accounts.profile(owner))["accounts"]), 2)
+        for e in (event(group="g"), event("other")):
+            await replies(self.bot.skland_accounts(e, "2"))
+            await replies(self.bot.skland_logout(e, "1", "确认"))
+        self.assertEqual((await accounts.require(owner))["slot"], "1")
+        await replies(self.bot.skland_accounts(event(), "2"))
+        self.assertIn("多个", (await replies(self.bot.skland_logout(event())))[0])
+        self.assertIn("确认", (await replies(self.bot.skland_logout(event(), "2")))[0])
+        self.assertEqual((await accounts.require(owner))["slot"], "2")
+        await replies(self.bot.skland_logout(event(), "2", "确认"))
+        self.assertEqual((await accounts.require(owner))["slot"], "1")
+
+    async def test_unverified_legacy_is_not_overwritten(self):
+        self.bot.api.get_account_id.side_effect = ["202", self.main.LoginException("expired")]
+        await replies(self.bot.skland_login(event(), "second"))
+        listing = (await replies(self.bot.skland_accounts(event())))[0]
+        self.assertIn("身份未核实", listing)
+        self.assertNotIn("second", listing)
+        self.assertEqual(
+            (await self.bot.accounts.require(self.main.owner_of(event()), slot="1"))["token"],
+            "fake",
+        )
+
+    async def test_defaults_and_temporary_roles(self):
+        owner = await self.add_second()
+        roles = [
+            {"serverId": str(i), "roleId": str(i + 10), "nickname": f"role{i}"} for i in (1, 2)
+        ]
+        ak = self.api.UserBinding("arknights", "方舟", "N", "官服", "55", 1, "1")
+        ef = self.api.UserBinding("endfield", "终末地", "E", "官服", "66", 2, "1", roles)
+        self.bot.api.get_binding_list.return_value = [ak, ef]
+        a, b, temp = "1:arknights:55:1:55", "2:endfield:66:2:12", "1:endfield:66:1:11"
+        self.assertIn(b, (await replies(self.bot.skland_card(event())))[0])
+        self.assertNotIn(b, (await replies(self.bot.skland_card(event(group="g"))))[0])
+        for code in (a, b):
+            self.assertIn("已设置", (await replies(self.bot.skland_default(event(), code)))[0])
+        roles.reverse()
+        self.bot.history.fetch = fetch = AsyncMock(return_value=[])
+        await replies(self.bot.skland_arkgacha(event()))
+        self.assertEqual(fetch.await_args.args[0], "fake")
+        self.assertEqual(fetch.await_args.kwargs["bindings"], [ak])
+        for choice, token, role in [(temp, "fake", "11"), ("", "second", "12")]:
+            await replies(self.bot.skland_endgacha(event(), choice))
+            self.assertEqual(fetch.await_args.args[0], token)
+            (selected,) = fetch.await_args.kwargs["bindings"]
+            self.assertEqual([r["roleId"] for r in selected.roles], [role])
+        fetch.reset_mock()
+        roles.pop(0)
+        for choice in ("", a):
+            self.assertIn(
+                "角色不存在", (await replies(self.bot.skland_endgacha(event(), choice)))[-1]
+            )
+        fetch.assert_not_awaited()
+        await replies(self.bot.skland_logout(event(), "2", "确认"))
+        self.assertEqual((await self.bot.accounts.profile(owner))["defaults"], {"arknights": a})
+        await replies(self.bot.skland_default(event(), "ak"))
+        self.assertFalse((await self.bot.accounts.profile(owner))["defaults"])
+
+    async def test_schedule_accounts_independently(self):
+        owner = await self.add_second()
+        sign = self.bot.api.do_full_sign_in
+        sign.reset_mock()
+        sign.side_effect = [self.main.LoginException("expired"), ([], "")]
+        await replies(self.bot.skland_group(event(group="g")))
+        await self.bot._auto_sign_all_users()
+        self.assertEqual([c.args[0] for c in sign.await_args_list], ["fake", "second"])
+        self.assertIn("共 2 个账号", self.bot.context.send_message.await_args.args[1])
+        self.assertEqual((await self.bot.accounts.require(owner))["sign"]["state"], "无角色")
+
+    async def test_concurrent_account_writes(self):
+        owner = await self.add_second()
+        accounts = self.bot.accounts
+        stale = await accounts.prepare(event())
+        await asyncio.gather(*(replies(self.bot.skland_sign(event(), n)) for n in ("1", "2")))
+        self.assertTrue(
+            all("sign" in u for u in (await accounts.profile(owner))["accounts"].values())
+        )
+        await accounts.logout(owner, "1", "确认")
+        with self.assertRaises(self.main.BindingError):
+            await accounts.bind(event(), "late", stale)
+        self.assertEqual(list((await accounts.profile(owner))["accounts"]), ["2"])
+
     async def test_scheduler_start_stop(self):
         await self.bot.initialize()
         self.assertIsNotNone(self.bot.scheduler.get_job("sklandv2_auto_sign"))
@@ -139,14 +236,18 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.db["sklandv2_users"]["99"] = {"token": "other", "umo": "p:GroupMessage:1"}
         self.bot.db["sklandv2_groups"] = {"g": {"umo": "p:GroupMessage:g", "name": "g"}}
         before = copy.deepcopy(self.bot.db)
-        for msg, word in [(event(), "暂无"), (event("q"), "登录"), (event(group="g"), "共 1 人")]:
+        for msg, word in [
+            (event(), "暂无"),
+            (event("q"), "登录"),
+            (event(group="g"), "共 1 个账号"),
+        ]:
             self.assertIn(word, (await replies(self.bot.skland_status(msg)))[0])
         self.bot.api.do_full_sign_in.assert_not_awaited()
         self.assertEqual(self.bot.db, before)
 
     async def test_sign_race_logout_and_rebind(self):
         async def change(*args, **kwargs):
-            await replies(self.bot.skland_logout(event()))
+            await replies(self.bot.skland_logout(event(), "1", "确认"))
             await self.bot.accounts.bind(event(), "new", None)
             return [], ""
 

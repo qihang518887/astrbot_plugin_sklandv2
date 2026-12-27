@@ -4,10 +4,10 @@ import asyncio
 import json
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
 from pathlib import Path
 
 from .exception import RequestException
+from .roles import characters
 from .skland_api import Credential, SklandAPI, UserBinding
 
 Batch = tuple[UserBinding, list[dict]]
@@ -52,21 +52,12 @@ class GachaSync:
                     records.extend(await self.api.get_all_gacha_records(*args, str(category)))
                 batches.append((binding, records))
             elif binding.app_code == "endfield":
-                for role in binding.roles:
-                    server = role.get("serverId")
-                    if not server or not role.get("roleId"):
-                        raise RequestException("终末地角色或服务器信息不完整")
-                    character = replace(
-                        binding,
-                        roles=[role],
-                        channel_master_id=str(server),
-                        nickname=role.get("nickname") or binding.nickname,
-                        channel_name=role.get("serverName") or binding.channel_name,
-                    )
+                for character in characters([binding]):
+                    server = character.channel_master_id
                     records = []
                     for pool in EF_POOLS:
                         records.extend(
-                            await self.api.get_all_ef_gacha_records(role_token, str(server), pool)
+                            await self.api.get_all_ef_gacha_records(role_token, server, pool)
                         )
                     batches.append((character, records))
         return batches

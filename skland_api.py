@@ -414,6 +414,18 @@ class SklandAPI:
 
         return headers
 
+    async def get_account_id(self, cred: Credential) -> str:
+        url = "https://zonai.skland.com/api/v1/user/teenager"
+        headers = self._get_signed_headers(url, "GET", None, cred, await self.get_device_id())
+        response = await self._request("GET", url, headers=headers)
+        try:
+            uid = response["data"]["teenager"]["userId"]
+        except (KeyError, TypeError) as exc:
+            raise RequestException("缺少森空岛账号标识") from exc
+        if response.get("code") != 0 or type(uid) not in (int, str) or not str(uid).strip():
+            raise RequestException("森空岛账号标识无效")
+        return str(uid).strip()
+
     async def get_binding_list(self, cred: Credential) -> list[UserBinding]:
         did = await self.get_device_id()
         url = "https://zonai.skland.com/api/v1/game/player/binding"

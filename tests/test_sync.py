@@ -130,6 +130,25 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RequestException):
                 await self.api.get_all_ef_gacha_records("x", "1", "Special")
 
+    async def test_signed_account_lookup_requires_valid_identity(self):
+        self.api.get_device_id = AsyncMock(return_value="device")
+        self.api._request = AsyncMock(
+            side_effect=[
+                {"code": 0, "data": {"teenager": {"userId": 123}}},
+                {"code": 1, "data": {"teenager": {"userId": 123}}},
+                {"code": 0, "data": None},
+                {"code": 0, "data": {"teenager": {"userId": " "}}},
+            ]
+        )
+        cred = Credential("token", "credential")
+        self.assertEqual(await self.api.get_account_id(cred), "123")
+        args, kwargs = self.api._request.await_args
+        self.assertEqual(args, ("GET", "https://zonai.skland.com/api/v1/user/teenager"))
+        self.assertIn("sign", kwargs["headers"])
+        for _ in range(3):
+            with self.assertRaises(RequestException):
+                await self.api.get_account_id(cred)
+
     async def test_private_urls_and_error_messages_not_logged(self):
         def respond(request):
             return httpx.Response(200, json={"code": 1, "message": "private_marker"})

@@ -27,6 +27,7 @@ from .exception import LoginException, RequestException, UnauthorizedException
 from .gacha_sync import GachaSync
 from .gacha_view import GachaView
 from .render import renderer
+from .roles import characters, select_role, selector
 from .skland_api import SklandAPI
 
 PLUGIN_NAME = "astrbot_plugin_sklandv2"
@@ -35,12 +36,14 @@ SYNC_ERRORS = (*ACCOUNT_ERRORS, sqlite3.Error, OSError)
 HELP = """🎮 森空岛 V2
 /sklandqrcode · 私聊扫码绑定（推荐）
 /sklandlogin <token> · 私聊绑定
-/sklandlogout · 私聊解绑
-/sklandsign · 手动签到
+/sklandaccounts [编号] · 私聊查看或切换账号
+/sklandlogout [编号] · 私聊确认解绑
+/sklandsign [编号] · 手动签到
 /sklandstatus · 查看今日签到记录
-/sklandcard · 查看绑定角色
-/sklandarkgacha · 明日方舟抽卡分析
-/sklandendgacha · 终末地抽卡分析
+/sklandcard [编号] · 查看角色，私聊显示角色码
+/sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
+/sklandarkgacha [角色码] · 明日方舟抽卡分析
+/sklandendgacha [角色码] · 终末地抽卡分析
 /sklandimport · 手动同步抽卡历史
 /sklandgroup · 切换本群签到汇总订阅
 /sklandusers · 用户统计（管理员）
@@ -58,7 +61,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛V2插件(明日方舟/终末地)", "2.1.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.2.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -112,7 +115,11 @@ class SklandPluginV2(Star):
         try:
             states = defaultdict(list)
             delay = self.config.get("auto_sign_delay", 10)
-            for owner, user in (await self.accounts.active()).items():
+            profiles = await self.accounts.active()
+            jobs = (
+                (owner, user) for owner, p in profiles.items() for user in p["accounts"].values()
+            )
+            for owner, user in jobs:
                 if delay > 0:
                     await asyncio.sleep(random.uniform(0, delay))
                 try:
@@ -192,27 +199,76 @@ class SklandPluginV2(Star):
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
             text += "\n正在同步抽卡历史…"
-        yield event.plain_result(f"✅ 绑定成功\n{text}")
+        yield event.plain_result(f"✅ 绑定成功，当前账号 {user['slot']}\n{text}")
+
+    @filter.command("sklandaccounts")
+    async def skland_accounts(self, event: AstrMessageEvent, slot: str = ""):
+        if not event.is_private_chat() or event.get_group_id():
+            yield event.plain_result("请在私聊中管理账号")
+            return
+        try:
+            owner = owner_of(event)
+            if slot:
+                await self.accounts.choose(owner, await self.accounts.require(owner, slot=slot))
+            profile = await self.accounts.profile(owner)
+            lines = ["森空岛账号（★ 当前）"]
+            for key, user in profile["accounts"].items():
+                name = user.get("nickname") if self.config.get("show_player_name", True) else None
+                mark = "★" if key == profile["current"] else "·"
+                note = "（旧绑定，身份未核实）" if not user.get("account_id") else ""
+                lines.append(f"{mark} {key} {name or user.get('last_username', '')}{note}")
+            lines.extend(f"默认：{code}" for code in profile["defaults"].values())
+            lines.append("/sklandaccounts 编号 切换；/sklandcard 编号 查看角色码")
+            yield event.plain_result("\n".join(lines))
+        except BindingError as exc:
+            yield event.plain_result(str(exc))
+
+    @filter.command("sklanddefault")
+    async def skland_default(self, event: AstrMessageEvent, choice: str = ""):
+        if not event.is_private_chat() or event.get_group_id():
+            yield event.plain_result("请在私聊中设置默认角色")
+            return
+        try:
+            owner = owner_of(event)
+            if choice in ("ak", "ef"):
+                game = {"ak": "arknights", "ef": "endfield"}[choice]
+                await self.accounts.choose(owner, await self.accounts.require(owner), game=game)
+                text = "已清除该游戏默认角色，恢复分析当前账号的全部对应角色"
+            elif ":" in choice:
+                user = await self.accounts.require(owner, slot=choice.split(":", 1)[0])
+                _, bindings = await self.accounts.authenticate(user["token"])
+                role = select_role(user["slot"], bindings, choice)
+                await self.accounts.choose(owner, user, game=role.app_code, choice=choice)
+                text = f"已设置 {role.game_name} 默认角色：{choice}"
+            else:
+                text = "从 /sklandcard 复制角色码，发送 /sklanddefault 角色码；发送 /sklanddefault ak 或 ef 清除对应默认值"
+        except ACCOUNT_ERRORS as exc:
+            text = failure("设置默认角色", exc)
+        yield event.plain_result(text)
 
     @filter.command("sklandlogout")
-    async def skland_logout(self, event: AstrMessageEvent):
+    async def skland_logout(self, event: AstrMessageEvent, slot: str = "", confirm: str = ""):
         if not event.is_private_chat() or event.get_group_id():
             yield event.plain_result("请在私聊中解绑")
             return
-        removed = await self.accounts.logout(owner_of(event))
-        yield event.plain_result("已解绑，抽卡历史保留" if removed else "尚未绑定")
+        try:
+            text = await self.accounts.logout(owner_of(event), slot, confirm)
+        except BindingError as exc:
+            text = str(exc)
+        yield event.plain_result(text)
 
     @filter.command("sklandsign")
-    async def skland_sign(self, event: AstrMessageEvent):
+    async def skland_sign(self, event: AstrMessageEvent, slot: str = ""):
         try:
-            user = await self.accounts.sign(owner_of(event))
+            owner = owner_of(event)
+            user = await self.accounts.sign(owner, await self.accounts.require(owner, slot=slot))
             text = status_text(user, self.config.get("show_player_name", True))
         except ACCOUNT_ERRORS as exc:
             text = failure("签到", exc)
         yield event.plain_result(text)
 
     @filter.command("sklandstatus")
-    async def skland_status(self, event: AstrMessageEvent):
+    async def skland_status(self, event: AstrMessageEvent, slot: str = ""):
         try:
             if event.get_group_id():
                 platform = str(event.get_platform_id())
@@ -223,28 +279,30 @@ class SklandPluginV2(Star):
                 today = date.today().isoformat()
                 reports = [
                     u.get("sign", {})
-                    for u in (await self.accounts.active()).values()
-                    if u["platform"] == platform
+                    for p in (await self.accounts.active()).values()
+                    if p["platform"] == platform
+                    for u in p["accounts"].values()
                 ]
                 text = summary(
                     r["state"] if r.get("date") == today else "暂无记录" for r in reports
                 )
             else:
-                user = await self.accounts.require(owner_of(event))
+                user = await self.accounts.require(owner_of(event), slot=slot)
                 text = status_text(user, self.config.get("show_player_name", True))
         except BindingError as exc:
             text = failure("查询状态", exc)
         yield event.plain_result(text)
 
     @filter.command("sklandcard")
-    async def skland_card(self, event: AstrMessageEvent):
+    async def skland_card(self, event: AstrMessageEvent, slot: str = ""):
         try:
             owner = owner_of(event)
-            user = await self.accounts.require(owner)
+            profile = await self.accounts.profile(owner)
+            user = self.accounts.pick(profile, slot)
             _, bindings = await self.accounts.authenticate(user["token"])
             await self.accounts.require(owner, user)
             lines = ["📋 绑定的角色" if bindings else "没有找到绑定角色"]
-            for binding in bindings:
+            for binding in characters(bindings):
                 name = (
                     binding.nickname
                     if self.config.get("show_player_name", True)
@@ -253,14 +311,20 @@ class SklandPluginV2(Star):
                 lines.append(
                     f"{binding.game_name} · {name}\nUID: {binding.uid} · {binding.channel_name}"
                 )
+                if event.is_private_chat() and not event.get_group_id():
+                    code = selector(user["slot"], binding)
+                    mark = "★ 默认" if code in profile["defaults"].values() else "角色码"
+                    lines.append(f"{mark}：{code}")
             yield event.plain_result("\n".join(lines))
         except ACCOUNT_ERRORS as exc:
             yield event.plain_result(failure("查询角色", exc))
 
-    async def _sync(self, owner, user, game=None):
+    async def _sync(self, owner, user, game=None, choice=""):
         async with self._sync_slots:
             await self.accounts.require(owner, user)
             cred, bindings = await self.accounts.authenticate(user["token"])
+            if choice:
+                bindings = [select_role(user["slot"], bindings, choice, game)]
             batches = await self.history.fetch(user["token"], game, cred=cred, bindings=bindings)
             async with self.accounts.lock:
                 await self.accounts.require(owner, user)
@@ -287,31 +351,33 @@ class SklandPluginV2(Star):
             logger.warning(f"已跳过同步通知：{type(exc).__name__}")
 
     @filter.command("sklandimport")
-    async def skland_import(self, event: AstrMessageEvent):
+    async def skland_import(self, event: AstrMessageEvent, slot: str = ""):
         try:
             owner = owner_of(event)
-            user = await self.accounts.require(owner)
+            user = await self.accounts.require(owner, slot=slot)
             yield event.plain_result("正在同步抽卡历史…")
             yield event.plain_result(await self._import_text(owner, user))
         except SYNC_ERRORS as exc:
             yield event.plain_result(failure("同步", exc))
 
     @filter.command("sklandarkgacha")
-    async def skland_arkgacha(self, event: AstrMessageEvent):
-        async for reply in self._analysis(event, "arknights"):
+    async def skland_arkgacha(self, event: AstrMessageEvent, choice: str = ""):
+        async for reply in self._analysis(event, "arknights", choice):
             yield reply
 
     @filter.command("sklandendgacha")
-    async def skland_endgacha(self, event: AstrMessageEvent):
-        async for reply in self._analysis(event, "endfield"):
+    async def skland_endgacha(self, event: AstrMessageEvent, choice: str = ""):
+        async for reply in self._analysis(event, "endfield", choice):
             yield reply
 
-    async def _analysis(self, event, game):
+    async def _analysis(self, event, game, choice):
         try:
             owner = owner_of(event)
-            user = await self.accounts.require(owner)
+            profile = await self.accounts.profile(owner)
+            choice = choice or profile["defaults"].get(game, "")
+            user = self.accounts.pick(profile, choice.split(":", 1)[0])
             yield event.plain_result("正在同步并分析抽卡历史…")
-            cred, batches = await self._sync(owner, user, game)
+            cred, batches = await self._sync(owner, user, game, choice)
             if not batches:
                 yield event.plain_result("未绑定该游戏角色")
                 return
@@ -362,11 +428,12 @@ class SklandPluginV2(Star):
             return
         users = await self.accounts.active()
         limit = self.config.get("max_users", 0)
-        lines = [f"森空岛已绑定 {len(users)} 人"]
+        total = sum(len(p["accounts"]) for p in users.values())
+        lines = [f"森空岛已绑定 {len(users)} 人，{total} 个账号"]
         if limit > 0:
             lines.append(f"最大限制 {limit}，剩余名额 {max(0, limit - len(users))}")
-        if event.is_private_chat() and len(users) <= 20:
-            for user in users.values():
+        if event.is_private_chat() and total <= 20:
+            for user in (u for p in users.values() for u in p["accounts"].values()):
                 name = user.get("nickname") if self.config.get("show_player_name", True) else None
                 last = user.get("sign", {}).get("date") or max(
                     user.get("last_sign", {}).values(), default="暂无记录"

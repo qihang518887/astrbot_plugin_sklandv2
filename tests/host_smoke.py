@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 
 
 async def smoke(root: Path):
+    import astrbot
     from astrbot.core import db_helper
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
@@ -23,8 +24,6 @@ async def smoke(root: Path):
         PluginManager,
         star_handlers_registry,
     )
-
-    import astrbot
 
     source = Path(__file__).resolve().parents[1]
     name = source.name
@@ -83,7 +82,7 @@ async def smoke(root: Path):
             event = AstrMessageEvent(text, msg, meta, group or "42")
             event.is_at_or_wake_command = True
             handlers = star_handlers_registry.get_handlers_by_module_name(plugin.module_path)
-            assert len(handlers) == 12, len(handlers)
+            assert len(handlers) == 14, len(handlers)
             hits = [h for h in handlers if all(f.filter(event, config) for f in h.event_filters)]
             assert len(hits) == 1, (text, len(hits))
             params = event.get_extra("parsed_params", {})
@@ -93,12 +92,33 @@ async def smoke(root: Path):
         assert "私聊" in (await command("sklandlogin dummy", "77"))[0]
         assert "订阅" in (await command("sklandgroup", "77"))[0]
         assert "暂无" in (await command("sklandstatus", "77"))[0]
+        assert "私聊" in (await command("sklandaccounts 1", "77"))[0]
+        assert "私聊" in (await command("sklanddefault ak", "77"))[0]
+        bot.api.get_authorization = AsyncMock(return_value="auth")
+        bot.api.get_credential = AsyncMock(return_value=object())
+        bot.api.get_binding_list = AsyncMock(return_value=[])
+        bot.api.get_account_id = AsyncMock(side_effect=["101", "102"])
+        bot.api.do_full_sign_in = AsyncMock(return_value=([], ""))
+        assert "账号 1" in (await command("sklandlogin dummy1"))[0]
+        assert "账号 2" in (await command("sklandlogin dummy2"))[0]
+        assert "★ 1" in (await command("sklandaccounts 1"))[0]
+        binding = SimpleNamespace(
+            app_code="arknights", game_name="方舟", role_key=lambda role: "arknights:55:1:55"
+        )
+        bot.api.get_binding_list.return_value = [binding]
+        assert "已设置" in (await command("sklanddefault 2:arknights:55:1:55"))[0]
+        assert "确认" in (await command("sklandlogout 2"))[0]
         ok, err = await manager.reload(name)
         assert ok, err
         await asyncio.sleep(0)
         assert not bot.scheduler.running
         plugin = ctx.get_registered_star(name)
         assert plugin.star_cls is not bot and plugin.star_cls.scheduler.running
+        assert "★ 1" in (await command("sklandaccounts"))[0]
+        assert "2:arknights:55:1:55" in (await command("sklandaccounts"))[0]
+        assert "已解绑" in (await command("sklandlogout 2 确认"))[0]
+        assert "2:arknights:55:1:55" not in (await command("sklandaccounts"))[0]
+        assert "不存在" in (await command("sklandstatus 2"))[0]
         assert "取消" in (await command("sklandgroup", "77"))[0]
         from unittest.mock import patch
 

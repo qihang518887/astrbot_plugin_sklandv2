@@ -5,6 +5,8 @@ import json
 from collections import Counter
 from datetime import date, datetime
 
+from .exception import LoginException, RequestException, UnauthorizedException
+
 USERS = "sklandv2_users"
 GROUPS = "sklandv2_groups"
 
@@ -95,7 +97,7 @@ def summary(states):
     )
     if not counts:
         return "本平台暂无已绑定用户"
-    return f"本平台今日签到（非群成员统计）共 {sum(counts.values())} 人：{details}"
+    return f"本平台今日签到（非群成员统计）共 {sum(counts.values())} 个账号：{details}"
 
 
 class Accounts:
@@ -119,15 +121,37 @@ class Accounts:
             new = identity(parts[0], old)
             if new not in table:
                 table[new] = dict(table.pop(old), platform=parts[0])
+        if key == USERS:
+            for owner, row in table.items():
+                if row.get("platform") and "accounts" not in row:
+                    table[owner] = {
+                        "platform": row["platform"],
+                        "current": "1",
+                        "next": 2,
+                        "defaults": {},
+                        "accounts": {"1": dict(row, slot="1")},
+                    }
         return table
 
     async def active(self, key=USERS):
         return {k: v for k, v in (await self._table(key)).items() if v.get("platform")}
 
-    async def require(self, owner, expected=None):
-        user = (await self.active()).get(owner)
-        if not user:
+    async def profile(self, owner):
+        profile = (await self.active()).get(owner)
+        if not profile:
             raise BindingError("请先私聊使用 /sklandqrcode 或 /sklandlogin <token> 登录")
+        return profile
+
+    @staticmethod
+    def pick(profile, slot=""):
+        user = profile["accounts"].get(slot or profile["current"])
+        if not user:
+            raise BindingError("账号不存在，请私聊 /sklandaccounts 查看编号")
+        return user
+
+    async def require(self, owner, expected=None, *, slot=""):
+        profile = await self.profile(owner)
+        user = self.pick(profile, expected["slot"] if expected else slot)
         if expected is not None and not self._same(user, expected):
             raise BindingError("绑定已变更，请重新操作")
         return user
@@ -165,12 +189,48 @@ class Accounts:
     async def bind(self, event, token, expected):
         owner = owner_of(event)
         cred, bindings = await self.authenticate(token)
+        account_id = await self.api.get_account_id(cred)
+        # 旧版只有一个无账号 ID 的绑定。能核实时补全；授权失效时保留并允许单独解绑。
+        legacy_ids = {}
+        for slot, old in (expected or {}).get("accounts", {}).items():
+            if not old.get("account_id"):
+                if old["token"] == token:
+                    legacy_ids[slot] = account_id
+                else:
+                    try:
+                        auth = await self.api.get_authorization(old["token"])
+                        legacy_ids[slot] = await self.api.get_account_id(
+                            await self.api.get_credential(auth)
+                        )
+                    except (LoginException, UnauthorizedException, RequestException):
+                        continue
         async with self.lock:
             users = await self._table(USERS)
             self._check_limit(users, owner)
-            if not self._same(users.get(owner), expected):
+            profile = users.get(owner) or {
+                "platform": str(event.get_platform_id()),
+                "next": 1,
+                "accounts": {},
+                "defaults": {},
+            }
+            accounts = dict(profile["accounts"])
+            before = (expected or {}).get("accounts", {})
+            if accounts.keys() != before.keys() or any(
+                not self._same(accounts[k], before[k]) for k in accounts
+            ):
                 raise BindingError("绑定已变更，请重新登录")
+            for key, uid in legacy_ids.items():
+                # 暂时失效的旧绑定可能已有新编号；不能覆盖后来已验证的账号。
+                if not any(a.get("account_id") == uid for a in accounts.values()):
+                    accounts[key] = dict(accounts[key], account_id=uid)
+            slot = next((k for k, v in accounts.items() if v.get("account_id") == account_id), None)
+            if slot is None:
+                slot = str(profile["next"])
+                profile = dict(profile, next=profile["next"] + 1)
             user = {
+                **accounts.get(slot, {}),
+                "slot": slot,
+                "account_id": account_id,
                 "token": token,
                 "platform": str(event.get_platform_id()),
                 "umo": event.unified_msg_origin,
@@ -178,18 +238,55 @@ class Accounts:
                 "bound_at": datetime.now().isoformat(),
                 "nickname": bindings[0].nickname if bindings else "",
             }
-            users[owner] = user
+            accounts[slot] = user
+            users[owner] = dict(profile, accounts=accounts, current=slot)
             await self.store.put_kv_data(USERS, users)
         return user, cred, bindings
 
-    async def logout(self, owner):
+    async def choose(self, owner, user, *, game=None, choice=None):
+        async with self.lock:
+            users = await self._table(USERS)
+            profile = users.get(owner)
+            if not profile or not self._same(profile["accounts"].get(user["slot"]), user):
+                raise BindingError("绑定已变更，请重新操作")
+            if game:
+                defaults = dict(profile["defaults"])
+                if choice:
+                    defaults[game] = choice
+                else:
+                    defaults.pop(game, None)
+                users[owner] = dict(profile, defaults=defaults)
+            else:
+                users[owner] = dict(profile, current=user["slot"])
+            await self.store.put_kv_data(USERS, users)
+
+    async def logout(self, owner, slot="", confirm=""):
         async with self.lock:
             users = await self._table(USERS)
             if owner not in users or not users[owner].get("platform"):
-                return False
-            del users[owner]
+                return "尚未绑定"
+            profile = users[owner]
+            accounts = dict(profile["accounts"])
+            if not slot and len(accounts) > 1:
+                raise BindingError(
+                    "已绑定多个账号，请用 /sklandaccounts 查看编号，再发送 /sklandlogout 编号 确认"
+                )
+            slot = self.pick(profile, slot)["slot"]
+            if confirm != "确认":
+                return f"将解绑账号 {slot}，保留抽卡历史。请发送 /sklandlogout {slot} 确认"
+            del accounts[slot]
+            if accounts:
+                defaults = {
+                    g: c for g, c in profile["defaults"].items() if not c.startswith(slot + ":")
+                }
+                current = (
+                    profile["current"] if profile["current"] in accounts else next(iter(accounts))
+                )
+                users[owner] = dict(profile, accounts=accounts, defaults=defaults, current=current)
+            else:
+                del users[owner]
             await self.store.put_kv_data(USERS, users)
-            return True
+            return f"账号 {slot} 已解绑，抽卡历史保留"
 
     async def sign(self, owner, expected=None, *, cred=None, bindings=None):
         user = await self.require(owner, expected)
@@ -197,10 +294,13 @@ class Accounts:
         report = sign_report(results)
         async with self.lock:
             users = await self._table(USERS)
-            if not self._same(users.get(owner), user):
+            accounts = dict(users.get(owner, {}).get("accounts", {}))
+            slot = user["slot"]
+            if not self._same(accounts.get(slot), user):
                 raise BindingError("绑定已变更，未写入签到记录")
-            updated = dict(users[owner], sign=report)
-            users[owner] = updated
+            updated = dict(accounts[slot], sign=report)
+            accounts[slot] = updated
+            users[owner] = dict(users[owner], accounts=accounts)
             await self.store.put_kv_data(USERS, users)
         return updated
 
