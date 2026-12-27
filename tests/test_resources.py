@@ -120,6 +120,56 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TypeError):
             catalog.branches._decode(ds.json.dumps([dict(bad[0], race=[])]).encode())
 
+    async def test_handbook_missing_fields_and_form_fallback(self):
+        base = self.rules.rsplit("/", 1)[0]
+        url = base + "/handbook_info_table.json"
+        entry = {"name": "甲", "rarity": 4, "profession": "CASTER", "subProfessionId": "caster"}
+        self.responses[base + "/character_table.json"] = {"char_1": entry}
+        self.responses[base + "/char_patch_table.json"] = {
+            "infos": {"char_1": {"tmplIds": ["char_2"]}},
+            "patchChars": {"char_2": entry},
+        }
+        self.responses[url] = {
+            "handbookDict": {
+                "char_1": {
+                    "charID": "char_1",
+                    "storyTextAudio": [
+                        {"stories": [{"storyText": "【性别】男\r\n【代号】甲"}]},
+                        {"stories": [{"storyText": "【种族】萨卡兹／菲林\n【性别】女"}]},
+                    ],
+                }
+            }
+        }
+        rows = [
+            {"char_id": "char_1", "gender": "女", "race": "不公开", "branch": "术师"},
+            {"char_id": "char_2", "gender": "女", "branch": "术师"},
+        ]
+        catalog = ds.OperatorCatalog()
+        with patch.object(catalog.branches, "_download", return_value=ds.json.dumps(rows).encode()):
+            await catalog.load(branches=True)
+            await catalog.load(gender=True)
+            self.assertNotIn(url, self.calls)
+            entries = await catalog.load(race=True)
+            self.assertEqual(entries["char_1"].races, {"未公开"})
+            self.assertEqual(entries["char_2"].races, {"萨卡兹", "菲林"})
+            self.assertEqual(entries["char_2"].gender, "女")
+            self.assertEqual(self.calls.count(url), 1)
+        previous = catalog.handbook.path.read_bytes()
+        self.responses[url] = {"handbookDict": {"char_1": {"charID": "char_9"}}}
+        await catalog.load(force=True)
+        self.assertIn("沿用缓存", catalog.handbook.status)
+        self.assertEqual(catalog.handbook.path.read_bytes(), previous)
+        self.responses.clear()
+        self.assertEqual(await ds.OperatorCatalog().load(race=True), entries)
+        with patch.object(ds, "CACHE_DIR", self.root / "without-prts"):
+            isolated = ds.OperatorCatalog()
+            isolated.snapshots = catalog.snapshots.copy()
+            self.responses[url] = ds.json.loads(previous)
+            fallback = await isolated.load(gender=True, race=True)
+            self.assertIsNone(isolated.metadata)
+            self.assertEqual(fallback["char_2"].gender, "男")
+            self.assertEqual(fallback["char_1"].races, {"萨卡兹", "菲林"})
+
     async def test_operator_catalog_cache_and_forms(self):
         updater = ds.ResourceUpdater(ds.GachaTableData())
         base = self.rules.rsplit("/", 1)[0]
@@ -140,7 +190,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         entries = await updater.catalog.load()
         self.assertEqual(self.calls[:2], [main, patch_url])
         self.assertTrue(self.calls[2].startswith("https://prts.wiki/api.php?"))
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.calls[3:], [base + "/handbook_info_table.json"])
         self.assertEqual(set(entries), {"char_002", "char_1001"})
         self.assertEqual(entries["char_002"].profession, "术师")
         self.assertEqual(entries["char_1001"].profession, "近卫")

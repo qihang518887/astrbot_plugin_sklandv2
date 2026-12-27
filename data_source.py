@@ -281,17 +281,25 @@ class OperatorCatalog:
             lambda rows: catalog.metadata(rows, self.entries()),
         )
         self.metadata = None
+        self.handbook = _Source(CACHE_DIR / "handbook_info_table.json", catalog.handbook)
+        self.profiles = {}
         self.lock = asyncio.Lock()
 
     def entries(self):
         return {key: entry for table in self.snapshots.values() for key, entry in table.items()}
 
-    async def load(self, force=False, *, branches=False):
+    async def load(self, force=False, *, branches=False, gender=False, race=False):
+        branches = branches or gender or race
         async with self.lock:
             if (
                 force
                 or (branches and monotonic() >= self.branches.due)
                 or any(monotonic() >= src.due for src in self.sources.values())
+                or (
+                    (gender or race)
+                    and monotonic() >= self.handbook.due
+                    and self._needs_handbook(gender, race)
+                )
             ):
                 async with _client() as client:
                     for key, source in self.sources.items():
@@ -309,23 +317,48 @@ class OperatorCatalog:
                         self.metadata = await self.branches.refresh(
                             client, ["https://prts.wiki/api.php"], self.metadata
                         )
+                    if force or ((gender or race) and self._needs_handbook(gender, race)):
+                        if force:
+                            self.handbook.due = 0
+                        urls = [
+                            url.rsplit("/", 1)[0] + "/handbook_info_table.json"
+                            for url in GITHUB_GACHA_TABLE_URLS
+                        ]
+                        self.profiles = await self.handbook.refresh(
+                            client, github_sources(urls), self.profiles
+                        )
             entries = self.entries()
-            if not branches or not self.metadata:
+            if not branches:
                 return entries
-            names, profiles = self.metadata
+            names, profiles = self.metadata or ({}, {})
             for key, entry in entries.items():
-                gender, races = profiles.get(key, ("", frozenset()))
+                sex, races = profiles.get(key, ("", frozenset()))
+                fallback_sex, fallback_races = self.profiles.get(
+                    entry.base_id or key, ("", frozenset())
+                )
                 entries[key] = replace(
-                    entry, branch_name=names.get(entry.branch, ""), gender=gender, races=races
+                    entry,
+                    branch_name=names.get(entry.branch, ""),
+                    gender=sex or fallback_sex,
+                    races=races or fallback_races,
                 )
             return entries
+
+    def _needs_handbook(self, gender, race):
+        profiles = self.metadata[1] if self.metadata else {}
+        for key in self.entries():
+            sex, races = profiles.get(key, ("", frozenset()))
+            if (gender and not sex) or (race and not races):
+                return True
+        return False
 
     def report(self):
         return [
             f"{title}：{self.sources[key].status}（{len(self.snapshots[key])} 条）"
             for key, title in zip(self.sources, ("干员主表", "职业形态补表"), strict=True)
         ] + [
-            f"分支中文名：{self.branches.status}（{len(self.metadata[0]) if self.metadata else 0} 条）"
+            f"分支中文名：{self.branches.status}（{len(self.metadata[0]) if self.metadata else 0} 条）",
+            f"干员档案：{self.handbook.status}（{len(self.profiles)} 条）",
         ]
 
 

@@ -790,7 +790,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.main.renderer, "render_html", AsyncMock(return_value=None)
         ) as capture:
             text = await ask("六星,女,种族：菲林,种族:黎博利")
-            catalog.load.assert_awaited_once_with(branches=True)
+            catalog.load.assert_awaited_once_with(branches=False, gender=True, race=True)
             for value in (text, capture.await_args.args[0]):
                 self.assertIn("干员00", value)
                 self.assertIn("萨卡兹", value)
@@ -848,12 +848,12 @@ class Commands(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
             text = await ask("六星,近战,分支:领主")
-            catalog.load.assert_awaited_with(branches=True)
+            catalog.load.assert_awaited_with(branches=True, gender=False, race=False)
             self.assertIn("干员00 · 6★ 近卫 · 近战位 · 领主", text)
             self.assertIn("资料不足，未参与筛选：1", text)
             self.assertNotIn("干员01", text)
             text = await ask("远程位,分支：CASTER")
-            catalog.load.assert_awaited_with(branches=False)
+            catalog.load.assert_awaited_with(branches=False, gender=False, race=False)
             self.assertIn("干员01", text)
             self.assertNotIn("资料不足", text)
             self.assertIn("无法判断", await ask("远程,分支:领主"))

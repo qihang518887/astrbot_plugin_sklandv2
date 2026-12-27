@@ -131,10 +131,6 @@ class Query:
         )
 
     @property
-    def needs_names(self):
-        return bool(self.genders or self.races) or self.needs_branch_name
-
-    @property
     def needs_branch_name(self):
         return any(not branch.isascii() for branch in self.branches)
 

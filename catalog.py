@@ -53,6 +53,37 @@ def races(value):
     return frozenset(result)
 
 
+def handbook(raw):
+    records = raw.get("handbookDict") if isinstance(raw, dict) else None
+    if not isinstance(records, dict):
+        raise TypeError("干员档案格式异常")
+    profiles = {}
+    for key, record in records.items():
+        if not key.startswith("char_"):
+            continue
+        if not isinstance(record, dict) or record.get("charID", key) != key:
+            raise ValueError("干员档案标识异常")
+        fields = {}
+        for section in record.get("storyTextAudio") or ():
+            if not isinstance(section, dict):
+                raise TypeError("档案章节格式异常")
+            for story in section.get("stories") or ():
+                if not isinstance(story, dict):
+                    raise TypeError("档案条目格式异常")
+                for field, value in re.findall(
+                    r"【(性别|种族)】([^\r\n【]+)", story.get("storyText") or ""
+                ):
+                    if value.strip():
+                        fields.setdefault(field, value.strip())
+            if len(fields) == 2:
+                break
+        if fields:
+            profiles[key] = (gender(fields.get("性别", "")), races(fields.get("种族", "")))
+    if not profiles:
+        raise ValueError("没有可用的干员档案")
+    return profiles
+
+
 def parse(raw, *, patch=False):
     bases = {}
     if patch and isinstance(raw, dict):
