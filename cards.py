@@ -64,13 +64,14 @@ def beijing_time(value):
         return "—"
 
 
-def _stock_summary(stations, formulas=None):
-    # 两列独立求和，任一站缺值时不把部分合计当作总数。
-    def total(values):
-        if all(type(value) is int and value >= 0 for value in values):
-            return sum(values)
-        return "—"
+def _known_total(values):
+    # 任一项缺值时不把部分合计当作总数。
+    if all(type(value) is int and value >= 0 for value in values):
+        return sum(values)
+    return "—"
 
+
+def _stock_summary(stations, formulas=None):
     current, limits = [], []
     for raw in stations:
         station = obj(raw)
@@ -86,7 +87,7 @@ def _stock_summary(stations, formulas=None):
                 limits.append(capacity // weight)
             else:
                 limits.append(None)
-    return f"{total(current)} / {total(limits)}"
+    return f"{_known_total(current)} / {_known_total(limits)}"
 
 
 def _dorm_rest(dorms):
@@ -250,6 +251,27 @@ def endfield_team(data, show_all, page):
     return f"{title}与武器 · 第 {page}/{pages} 页", team
 
 
+def _endfield_exploration(data):
+    rooms = rows(obj(data.get("spaceShip")).get("rooms"))
+    center = next((room for room in rooms if str(room.get("type")) == "0"), None)
+    if center is not None:
+        yield "帝江号总控中枢 · Lv." + label(center.get("level"))
+
+    domains = data.get("domain")
+    if not isinstance(domains, list) or not domains:
+        return
+    collections = [obj(domain).get("collections") for domain in domains]
+    if not any(isinstance(group, list) for group in collections):
+        return
+    if not all(isinstance(group, list) for group in collections):
+        yield "醚质 — · 储藏箱 —"
+        return
+    entries = [obj(entry) for group in collections for entry in group]
+    puzzles = _known_total([entry.get("puzzleCount") for entry in entries])
+    chests = _known_total([entry.get("trchestCount") for entry in entries])
+    yield f"醚质 {puzzles} · 储藏箱 {chests}"
+
+
 def _endfield_domains(data):
     names = {"domain_1": "四号谷地", "domain_2": "武陵"}
     for domain in rows(data.get("domain")):
@@ -282,6 +304,7 @@ def endfield(data, name, server, show_all=False, page=1):
         "主线 " + label(obj(base.get("mainMission")).get("description")),
         "探索等级 " + label(base.get("worldLevel")),
         "通行证 " + ratio(data, "bpSystem", "curLevel", "maxLevel"),
+        *_endfield_exploration(data),
     ]
     return Card(
         "明日方舟：终末地",

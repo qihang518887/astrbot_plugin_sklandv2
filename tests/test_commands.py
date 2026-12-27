@@ -1467,18 +1467,51 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertIn("多个角色", await ask())
 
     def endfield_domain_fixture(self):
+        self.bot.api.get_endfield_card.return_value["spaceShip"] = {
+            "rooms": [{"level": 9}, {"type": 1, "level": 7}, {"type": 0, "level": 0}]
+        }
         self.bot.api.get_endfield_card.return_value["domain"] = [
             {
                 "domainId": "domain_1",
                 "level": 5,
                 "moneyMgr": {"count": "0", "total": "100000"},
+                "collections": [
+                    {"puzzleCount": 0, "trchestCount": 4},
+                    {"puzzleCount": 2, "trchestCount": 3},
+                ],
                 "settlements": [
                     {"name": "据点甲", "level": 2, "remainMoney": "0", "moneyMax": "500"},
                     {"id": "site_b", "level": 0, "remainMoney": "41"},
                 ],
             },
-            {"domainId": "domain_2", "level": 0},
+            {
+                "domainId": "domain_2",
+                "level": 0,
+                "collections": [{"puzzleCount": 5, "trchestCount": 8}],
+            },
         ]
+
+    async def test_endcard_control_center_and_collection_totals(self):
+        self.card_fixtures()
+        self.endfield_domain_fixture()
+        request = self.bot.api.get_endfield_card
+        data = request.return_value
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as render:
+            text = (await replies(self.bot.skland_endcard(event(), "1:endfield:66:2:12")))[0]
+        request.assert_awaited_once()
+        for result in (text, render.await_args.args[0]):
+            self.assertIn("帝江号总控中枢 · Lv.0", result)
+            self.assertIn("醚质 7 · 储藏箱 15", result)
+        cards = importlib.import_module(self.views.__package__ + ".cards")
+        data["spaceShip"]["rooms"].pop()
+        data["domain"][1]["collections"][0].pop("puzzleCount")
+        text = cards.endfield(data, "", "").text()
+        self.assertNotIn("总控中枢", text)
+        self.assertIn("醚质 — · 储藏箱 15", text)
+        data["domain"] = [{"collections": []}]
+        self.assertIn("醚质 0 · 储藏箱 0", cards.endfield(data, "", "").text())
 
     async def test_endcard_domain_progress(self):
         self.card_fixtures()
@@ -1497,6 +1530,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         for output in (result[0], render.await_args.args[0]):
             for value in (
                 "探索等级 3",
+                "醚质 — · 储藏箱 —",
                 "60 / 100",
                 "0 / 80",
                 "四号谷地",
