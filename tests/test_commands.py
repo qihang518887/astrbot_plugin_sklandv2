@@ -391,6 +391,45 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(api.await_args.kwargs["user_id"], "202")
             api.assert_awaited_once()
 
+    async def test_efwar_gap_relative_selection_and_wrong_detail(self):
+        data = self.war_fixture()
+        active, old = data.seasons
+        active.endTs = "600"
+        future = active.model_copy(update={"id": "90", "startTs": "800", "endTs": "900"})
+        data.seasons.insert(0, future)
+        week = old.weeks[0]
+        old.weeks.insert(0, week.model_copy(update={"id": "12", "startTs": "800", "endTs": "900"}))
+        self.assertIs(old.select_week(now=510), week)
+        self.assertIs(data.select_season(now=50), old)
+        self.assertIs(data.select_season(now=700), active)
+        self.assertIs(data.select_season(now=800), future)
+        self.assertIs(data.select_season(-1, now=700), old)
+        self.assertIs(data.select_season(now=999), future)
+        api = self.bot.api.get_war_echoes
+        api.side_effect = [data, data.model_copy(update={"seasons": [active]})]
+        with (
+            patch.object(sys.modules[type(data).__module__], "time", return_value=700),
+            patch.object(self.main.renderer, "render_html", AsyncMock()) as render,
+        ):
+            result = await replies(self.bot.skland_efwar(event(), "-1", "", "1:endfield:66:2:12"))
+            self.assertIn("未找到战争回响赛季 19", result[0])
+            self.assertEqual([c.kwargs["season_id"] for c in api.await_args_list], [None, "19"])
+            render.assert_not_awaited()
+
+    async def test_efwar_ambiguous_ids(self):
+        data = self.war_fixture()
+        old = data.seasons[1]
+        old.weeks.append(old.weeks[0].model_copy())
+        with self.assertRaisesRegex(ValueError, "轮换 ID 重复"):
+            old.select_week(7)
+        data.seasons.append(old.model_copy())
+        with self.assertRaisesRegex(ValueError, "赛季 ID 重复"):
+            data.select_season(-1, now=600)
+        data.seasons.pop()
+        old.id = "-1"
+        await replies(self.bot.skland_efwar(event(), "-1", "", "1:endfield:66:2:12"))
+        self.bot.api.get_war_echoes.assert_awaited_once()
+
     async def test_efwar_unbind_before_second_request(self):
         data = self.war_fixture()
 

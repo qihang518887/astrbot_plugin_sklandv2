@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import isfinite
 from time import time
 
 from pydantic import BaseModel, Field
@@ -29,9 +30,36 @@ def _rating(stars: int, all_plus_tasks: bool) -> str:
 
 def _timestamp(value: str) -> float:
     try:
-        return float(value)
+        stamp = float(value)
+        return stamp if isfinite(stamp) else 0
     except (TypeError, ValueError):
         return 0
+
+
+def _select_period(items, kind, target, now, offset=0):
+    if not items:
+        raise ValueError(f"暂无战争回响{kind}数据")
+    if target is not None:
+        matches = [item for item in items if item.id == str(target)]
+        if not matches:
+            options = "、".join(f"{item.id}:{item.name}" for item in items)
+            raise ValueError(f"未找到战争回响{kind} {target}，可选{kind}: {options}")
+        selected = matches[0]
+    else:
+        current = time() if now is None else now
+        ordered = sorted(items, key=lambda item: _timestamp(item.startTs))
+        started = [i for i, item in enumerate(ordered) if _timestamp(item.startTs) <= current]
+        # 间歇期取最近已开始的一项；全部尚未开始时保留首期预览。
+        index = next(
+            (i for i in reversed(started) if current <= _timestamp(ordered[i].endTs)),
+            started[-1] if started else 0,
+        )
+        if index + offset < 0:
+            raise ValueError(f"当前赛季最多可回溯 {index} 个赛季")
+        selected = ordered[index + offset]
+    if sum(item.id == selected.id for item in items) > 1:
+        raise ValueError(f"战争回响{kind} ID 重复，无法确定战绩")
+    return selected
 
 
 class WarEchoesEnemy(BaseModel):
@@ -127,26 +155,7 @@ class WarEchoesSeason(BaseModel):
     ) -> WarEchoesWeek:
         if not self.weeks:
             raise ValueError(f"战争回响赛季「{self.name or self.id}」暂无轮换数据")
-        if week_id is not None:
-            selected = next((week for week in self.weeks if week.id == str(week_id)), None)
-            if selected is None:
-                options = "、".join(f"{week.id}:{week.name}" for week in self.weeks)
-                raise ValueError(f"未找到战争回响轮换 {week_id},可选轮换: {options}")
-            return selected
-
-        current = time() if now is None else now
-        ordered = sorted(self.weeks, key=lambda week: _timestamp(week.startTs))
-        active = next(
-            (
-                week
-                for week in ordered
-                if _timestamp(week.startTs) <= current <= _timestamp(week.endTs)
-            ),
-            None,
-        )
-        if active is not None:
-            return active
-        return ordered[0] if current < _timestamp(ordered[0].startTs) else ordered[-1]
+        return _select_period(self.weeks, "轮换", week_id, now)
 
 
 class WarEchoesAchievement(BaseModel):
@@ -167,40 +176,9 @@ class WarEchoes(BaseModel):
     def select_season(
         self, season_id: str | int | None = None, *, now: float | None = None
     ) -> WarEchoesSeason:
-        if not self.seasons:
-            raise ValueError("暂无战争回响赛季数据")
-
-        relative_offset = season_id if isinstance(season_id, int) and season_id < 0 else None
-        if season_id is not None and relative_offset is None:
-            selected = next(
-                (season for season in self.seasons if season.id == str(season_id)), None
-            )
-            if selected is None:
-                options = "、".join(f"{season.id}:{season.name}" for season in self.seasons)
-                raise ValueError(f"未找到战争回响赛季 {season_id},可选赛季: {options}")
-            return selected
-
-        current = time() if now is None else now
-        ordered = sorted(self.seasons, key=lambda season: _timestamp(season.startTs))
-        active = next(
-            (
-                season
-                for season in ordered
-                if _timestamp(season.startTs) <= current <= _timestamp(season.endTs)
-            ),
-            None,
-        )
-        selected = active or (
-            ordered[0] if current < _timestamp(ordered[0].startTs) else ordered[-1]
-        )
-        if relative_offset is None:
-            return selected
-
-        current_index = ordered.index(selected)
-        selected_index = current_index + relative_offset
-        if selected_index < 0:
-            raise ValueError(f"当前赛季最多可回溯 {current_index} 个赛季")
-        return ordered[selected_index]
+        if isinstance(season_id, int) and season_id < 0:
+            return _select_period(self.seasons, "赛季", None, now, season_id)
+        return _select_period(self.seasons, "赛季", season_id, now)
 
 
 class WarEchoesHonorSummary(BaseModel):

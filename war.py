@@ -94,8 +94,8 @@ async def load(accounts, owner, user, cred, binding, season, week, show_name):
             season = data.select_season(season).id
         except ValueError as exc:
             raise BindingError(str(exc)) from exc
-        if not season:
-            raise RequestException("缺少赛季 ID")
+        if not season or len(season) > 12 or not season.isdecimal() or not int(season):
+            raise RequestException("回溯赛季 ID 缺失或无效")
         data = await fetch(season)
     try:
         view = WarEchoesView.from_data(
