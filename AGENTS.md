@@ -1,74 +1,20 @@
-# AGENTS.md - astrbot_plugin_sklandv2
+# 森空岛助手 · 仓库协作说明
 
-## 项目概述
+这是 AstrBot 原生插件。面向玩家的入口是 [README](README.md)，命令与配置以[使用手册](docs/guide.md)为索引，模块分工、运行环境、测试与提交流程见[贡献指南](CONTRIBUTING.md)。不要在这里再维护一份命令表或依赖清单。
 
-**astrbot_plugin_sklandv2** 是一个基于 AstrBot 框架的森空岛插件，从 nonebot-plugin-skland 移植而来，支持：
+## 工作范围
 
-- **明日方舟（Arknights）**：签到、角色信息卡片、肉鸽战绩
-- **终末地（Endfield）**：签到、角色信息
+- 修改前确认目标仓库和当前差异，保留已有修改。若在迁移工作区内，先读父目录迁移看板，完成后同步验收结果；独立克隆无需该看板。
+- 上游 `nonebot-plugin-skland` 只读参考，不向其写入或推送。沿用 AstrBot 的 `Star`、命令装饰器、事件返回和插件 KV，不引入 NoneBot 运行时。
+- 优先复用现有模块。新命令在 [main.py](main.py) 负责参数、权限与编排，领域逻辑放到相应模块。沿用异步请求、现有认证和异常分类，不另建认证链路。
 
-## 目录结构
+## 不可破坏的约定
 
-```
-astrbot_plugin_sklandv2/
-├── __init__.py          # 插件入口
-├── skland_api.py        # API 封装
-├── main.py              # 插件主逻辑和命令
-└── AGENTS.md            # 本文档
-```
+- 平台实例、调用者、绑定账号、角色和区服必须隔离。私聊限制要在授权和请求前检查；发送个人数据前重新确认绑定。
+- 不向日志、代码、文档或测试样例写入真实凭证。只用模拟账号和临时存储测试，不使用生产数据目录。
+- 不因解绑、同步失败或资料缺失而删除历史。统计区分零值和未知；展示层不补造缺失数据。
+- 保留原始许可与署名。依赖以 [requirements.txt](requirements.txt) 为准，未经授权不安装或升级依赖。
 
-## 命令列表
+## 验收
 
-| 命令 | 描述 |
-|------|------|
-| `/skland` | 显示帮助 |
-| `/sklandlogin <token>` | 登录并签到 |
-| `/sklandlogout` | 登出 |
-| `/sklandsign` | 手动签到 |
-| `/sklandstatus` | 查看签到状态 |
-| `/sklandcard` | 查询绑定角色 |
-| `/sklandrogue <主题>` | 查询肉鸽战绩 |
-| `/sklandusers` | 用户统计(仅管理员) |
-
-## 获取 Token
-
-1. 登录 [鹰角网络通行证](https://web-api.hypergryph.com/account/info/hg)
-2. 复制 `content` 字段的值
-3. 使用 `/sklandlogin <token>` 登录
-
-## 依赖
-
-- `httpx`
-- `pycryptodome`
-
-## 开发指南
-
-### 添加新命令
-
-在 `main.py` 中使用 `@filter.command` 装饰器注册新命令：
-
-```python
-@filter.command("命令名")
-async def handler(self, event: AstrMessageEvent):
-    yield event.plain_result("回复内容")
-```
-
-### 添加新 API
-
-在 `skland_api.py` 中添加方法，使用已存在的认证流程：
-
-```python
-async def get_game_data(self, cred: Credential, uid: str) -> dict:
-    did = await self.get_device_id()
-    url = f"https://zonai.skland.com/api/v1/game/..."
-    headers = self._get_signed_headers(url, "GET", None, cred, did)
-    return await self._request("GET", url, headers=headers)
-```
-
-## 配置项
-
-- `auto_sign_enabled`: 自动签到开关
-- `auto_sign_hour`: 自动签到时间(小时)
-- `show_player_name`: 显示玩家名称
-- `auto_sign_delay`: 签到随机延时
-- `max_users`: 最大用户数
+先跑相关基线，再补关键回归。按[完整验收](CONTRIBUTING.md#完整验收)检查离线用例、真实截图及隔离宿主；报告未执行的项目，不把模拟发送当作线上验证。仅提交本次相关文件，推送前确认分支与远端，遇到分叉停止，不强推。
