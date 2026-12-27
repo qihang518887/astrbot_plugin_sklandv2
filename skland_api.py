@@ -929,7 +929,8 @@ class SklandAPI:
         records = []
         while True:
             response = await self._request("GET", url, params=params.copy())
-            if response.get("code") != 0:
+            code = response.get("code")
+            if type(code) is not int or code != 0:
                 raise RequestException("获取终末地抽卡记录失败")
             items, more = self._page(response.get("data"))
             records.extend(draws(items, pool))

@@ -2292,6 +2292,49 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(batches, [(first, [row])])
         self.assertEqual(before, self.bot.history.path.read_bytes())
 
+    async def test_ef_invalid_status_cached_continuation(self):
+        self.card_fixtures()
+        api = self.bot.api
+        history = self.bot.history
+        owner = self.main.owner_of(event())
+        first, second = self.main.characters(api.get_binding_list.return_value[1:])
+        rows = [
+            {
+                "_pool_type": "Rerun",
+                "poolId": "rerun_chr_x",
+                "charId": "x",
+                "charName": f"本地{i:02}",
+                "gachaTs": 1700000000000 + i * 1000,
+                "seqId": i,
+                "rarity": 6,
+                "isFree": False,
+            }
+            for i in range(42)
+        ]
+        await history.merge(owner, [(first, rows), (second, [dict(rows[0], charName="其他服")])])
+        before = history.path.read_bytes()
+        api.get_grant_code = api.get_role_token = AsyncMock(return_value="dummy")
+        api._request = AsyncMock(
+            return_value={"code": False, "data": {"list": [], "hasMore": False}}
+        )
+        with (
+            patch.object(self.views.ef_gacha_pool_data, "load", AsyncMock()) as load,
+            patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)) as render,
+        ):
+            for page in ("1", "2", "99"):
+                cmd = self.bot.skland_endgacha(event(), "1:endfield:66:1:11", page)
+                text = (await replies(cmd))[-1]
+                self.assertIn("未更新", text)
+                self.assertIn(first.channel_name, text)
+                self.assertNotIn("其他服", text)
+                if page != "99":
+                    self.assertIn("未更新", render.await_args.args[0])
+                    self.assertIn("本地", text)
+                else:
+                    self.assertIn("有效页码", text)
+            load.assert_not_awaited()
+        self.assertEqual(before, history.path.read_bytes())
+
     async def test_ef_cached_only_for_verified_role(self):
         self.card_fixtures()
         api = self.bot.api

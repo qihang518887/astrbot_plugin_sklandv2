@@ -92,7 +92,7 @@ async def render_page(view, page, *, pools=slice(None)):
             return None, f"{prefix}{view.nickname} · {view.server_name} · 所选范围内没有卡池"
     chunks = pages(view)
     if not 1 <= page <= len(chunks):
-        return None, f"{prefix}{view.nickname} · 共 {len(chunks)} 页，请指定有效页码"
+        return None, f"{prefix}{view.nickname} · {view.server_name} · 共 {len(chunks)} 页，请指定有效页码"
     overview = [(c.title, summary(c)) for c in view.categories] if page == 1 else []
     if page == 1:
         record = view.record
