@@ -97,6 +97,8 @@ async def smoke(root: Path):
         assert "登录" in (await command("sklandarkcard"))[0]
         assert "登录" in (await command("sklandendcard 2:endfield:1:2:3"))[0]
         assert "正整数" in (await command("sklandendgacha 2:endfield:1:2:3 0"))[0]
+        assert "正整数" in (await command("sklandarkgacha 0"))[0]
+        assert "登录" in (await command("sklandarkgacha 1:arknights:55:1:55 2"))[0]
         assert "登录" in (await command("sklandrogue 界园 收藏1 1:arknights:55:1:55"))[0]
         assert "可选主题" in (await command("sklandrogue 未知"))[0]
         assert "登录" in (await command("sklandbox 精2,满潜 1 1:arknights:55:1:55"))[0]

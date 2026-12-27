@@ -959,6 +959,61 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bot._tasks)
         self.bot.context.send_message.assert_not_awaited()
 
+    async def test_ark_pool_pages(self):
+        self.card_fixtures()
+        binding = self.bot.api.get_binding_list.return_value[0]
+        table = self.bot.view.table
+        table.load = AsyncMock()
+        table.gacha_table = [
+            {"gachaPoolId": str(i), "openTime": 100 - i, "gachaRuleType": 4} for i in range(6)
+        ]
+        records = [
+            {
+                "poolId": str(i),
+                "poolName": f"测试池{i}",
+                "charId": "c",
+                "charName": "测试",
+                "rarity": 5,
+                "pos": 1,
+                "gachaTs": str(1700000000000 + i * 1000),
+            }
+            for i in range(6)
+        ]
+        self.bot.history.fetch = AsyncMock(return_value=[(binding, records)])
+        self.bot.api.get_ark_card.side_effect = self.main.RequestException("offline")
+
+        async def ask(*args):
+            return (await replies(self.bot.skland_arkgacha(event(), *args)))[-1]
+
+        for args in [("0",), ("1:arknights:55:1:55", "-1"), ("9999999",)]:
+            self.assertIn("正整数", await ask(*args))
+        self.bot.history.fetch.assert_not_awaited()
+        with patch.object(
+            self.main.renderer, "render_html", AsyncMock(return_value=None)
+        ) as capture:
+            first = await ask()
+            self.assertIn("累计 6 抽 · 六星 6", first)
+            self.assertIn("#5 测试池4", first)
+            self.assertNotIn("测试池5", first)
+            second = await ask("1:arknights:55:1:55", "2")
+            html = capture.await_args.args[0]
+            for text in (html, second):
+                self.assertIn("第 2/2 页", text)
+                self.assertIn("测试池5", text)
+                self.assertNotIn("测试池4", text)
+            self.assertEqual(html.count("6★平均"), 3)
+            self.assertNotIn("UP平均", html)
+            self.assertIn("累计 6 抽 · 六星 6", second)
+            self.assertIn("共 2 页", await ask("3"))
+            self.assertEqual(capture.await_count, 2)
+            self.assertEqual(self.bot.api.get_ark_card.await_count, 2)
+        with patch.object(
+            self.views, "render_gacha_history", AsyncMock(return_value=b"png")
+        ) as render:
+            await ask("2")
+            self.assertEqual(render.await_args.args[0].doub_six_avg, 1.0)
+            self.assertEqual(render.await_args.kwargs, {"start_index": 5, "end_index": 6})
+
     @unittest.skipUnless(os.getenv("SKLAND_SCREENSHOT_TEST"), "需已安装 Chromium")
     async def test_analysis_real_png(self):
         self.bot.view.table.load = AsyncMock()

@@ -57,7 +57,7 @@ HELP = """🎮 森空岛 V2
 /sklandgarrison [最近/页2/编号/收藏/收藏1] [角色码] · 卫戍协议
 /sklandefwar [赛季] [轮换] [角色码] · 战争回响，-1 查上一赛季
 /sklanddefault 角色码 · 设置默认；用 ak 或 ef 清除
-/sklandarkgacha [角色码] · 明日方舟抽卡分析
+/sklandarkgacha [角色码] [页码] · 明日方舟抽卡分析
 /sklandendgacha [角色码] [页码] · 终末地七类抽卡分析
 /sklandimport · 手动同步抽卡历史
 /sklandgroup · 切换本群签到汇总订阅
@@ -76,7 +76,7 @@ def failure(action, exc):
     return f"{action}失败，请稍后重试或联系管理员"
 
 
-@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.9.0")
+@register(PLUGIN_NAME, "AstrBot", "森空岛助手（明日方舟/终末地）", "2.10.0")
 class SklandPluginV2(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -504,21 +504,22 @@ class SklandPluginV2(Star):
             yield event.plain_result(failure("同步", exc))
 
     @filter.command("sklandarkgacha")
-    async def skland_arkgacha(self, event: AstrMessageEvent, choice: str = ""):
-        async for reply in self._analysis(event, "arknights", choice):
+    async def skland_arkgacha(self, event: AstrMessageEvent, choice: str = "", page: str = ""):
+        async for reply in self._analysis(event, "arknights", choice, page):
             yield reply
 
     @filter.command("sklandendgacha")
     async def skland_endgacha(self, event: AstrMessageEvent, choice: str = "", page: str = ""):
+        async for reply in self._analysis(event, "endfield", choice, page):
+            yield reply
+
+    async def _analysis(self, event, game, choice, page):
         if choice.isdecimal() and not page:
             choice, page = "", choice
         if page and (not page.isdecimal() or len(page) > 6 or int(page) < 1):
             yield event.plain_result("页码应为正整数")
             return
-        async for reply in self._analysis(event, "endfield", choice, int(page or 1)):
-            yield reply
-
-    async def _analysis(self, event, game, choice, page=1):
+        page = int(page or 1)
         try:
             owner = owner_of(event)
             profile = await self.accounts.profile(owner)

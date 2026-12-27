@@ -111,6 +111,11 @@ class GroupedGachaRecord(BaseModel):
         return round(self._sum_by("bare_six_consume", "norm") / total, 1) if total else 0.0
 
     @property
+    def doub_six_avg(self) -> float:
+        total = self.doub_total_six
+        return round(self._sum_by("bare_six_consume", "doub") / total, 1) if total else 0.0
+
+    @property
     def total_pulls(self) -> int:
         return self.limit_total_pulls + self.norm_total_pulls + self.doub_total_pulls
 

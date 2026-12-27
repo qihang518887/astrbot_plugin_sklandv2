@@ -1,7 +1,10 @@
 from astrbot.api import logger
 
 from .data_source import GachaTableData, ef_gacha_pool_data
+from .exception import RequestException
 from .render import render_gacha_history
+
+ARK_PAGE_SIZE = 5
 
 
 class GachaView:
@@ -28,13 +31,36 @@ class GachaView:
                 for r in records
             ]
             grouped = group_gacha_records(items, self.table)
-            card = await self.api.get_ark_card(cred, binding.uid)
+            pages = (len(grouped.pools) + ARK_PAGE_SIZE - 1) // ARK_PAGE_SIZE
+            if not 1 <= page <= pages:
+                return None, f"{name} · {binding.channel_name} · 共 {pages} 页，请指定有效页码"
+            start = (page - 1) * ARK_PAGE_SIZE
+            stop = min(start + ARK_PAGE_SIZE, len(grouped.pools))
+            heading = f"第 {page}/{pages} 页 · 卡池 {start + 1}–{stop} / {len(grouped.pools)}"
+            try:
+                card = await self.api.get_ark_card(cred, binding.uid)
+            except RequestException:
+                card = None
             character = {
                 "nickname": name,
                 "uid": binding.uid,
                 "channel_master_id": str(binding.channel_master_id),
+                "heading": heading,
             }
-            return await render_gacha_history(grouped, character, (card or {}).get("status")), ""
+            image = await render_gacha_history(
+                grouped, character, (card or {}).get("status"), start_index=start, end_index=stop
+            )
+            if image:
+                return image, ""
+            lines = [
+                f"{name} · {binding.channel_name} · {heading}",
+                f"累计 {grouped.total_pulls} 抽 · 六星 {grouped.total_six} · 六星率 {grouped.six_star_rate}%",
+            ]
+            for n, pool in enumerate(grouped.pools[start:stop], start + 1):
+                lines.append(
+                    f"#{n} {pool.gachaPoolName or pool.gachaPoolId}：{pool.total_pulls} 抽 · 六星 {pool.total_six_stars}"
+                )
+            return None, "\n".join(lines)
 
         from .ef_pages import render_page
         from .schemas.endfield.gacha.view import EfGachaView
