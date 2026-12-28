@@ -109,6 +109,23 @@ BROWSER_ENV = {
 RSA_PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCmxMNr7n8ZeT0tE1R9j/mPixoinPkeM+k4VGIn/s0k7N5rJAfnZ0eMER+QhwFvshzo0LNmeUkpR8uIlU/GEVr8mN28sKmwd2gpygqj0ePnBmOW4v0ZVwbSYK+izkhVFk2V/doLoMbWy6b+UnA8mkjvg0iYWRByfRsK2gdl7llqCwIDAQAB"
 
 
+def _success(code):
+    return type(code) is int and code == 0
+
+
+def _sign_error(response):
+    message = response.get("message")
+    if type(response.get("code")) is int and isinstance(message, str):
+        return message
+    return "签到响应异常"
+
+
+def _valid_id(value):
+    if type(value) is int:
+        return value > 0
+    return isinstance(value, str) and value.strip() not in ("", "0")
+
+
 def _binding_rows(value):
     if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
         raise RequestException("绑定列表格式异常")
@@ -436,7 +453,7 @@ class SklandAPI:
             json_data={"appCode": "4ca99fa6b56cc2ba", "token": user_token, "type": 0},
         )
 
-        if response.get("status") != 0:
+        if not _success(response.get("status")):
             raise LoginException("账号授权失败，请重新登录")
 
         return _auth_value(response, "code")
@@ -452,7 +469,7 @@ class SklandAPI:
             json_data={"code": authorization, "kind": 1},
         )
 
-        if response.get("code") != 0:
+        if not _success(response.get("code")):
             raise UnauthorizedException("获取登录凭证失败")
 
         return Credential(token=_auth_value(response, "token"), cred=_auth_value(response, "cred"))
@@ -489,7 +506,7 @@ class SklandAPI:
             uid = response["data"]["teenager"]["userId"]
         except (KeyError, TypeError) as exc:
             raise RequestException("缺少森空岛账号标识") from exc
-        if response.get("code") != 0 or type(uid) not in (int, str) or not str(uid).strip():
+        if not _success(response.get("code")) or not _valid_id(uid):
             raise RequestException("森空岛账号标识无效")
         return str(uid).strip()
 
@@ -500,7 +517,7 @@ class SklandAPI:
 
         response = await self._request("GET", url, headers=headers)
 
-        if response.get("code") != 0:
+        if not _success(response.get("code")):
             msg = response.get("message", "Unknown error")
             if msg == "用户未登录":
                 raise LoginException("用户登录已过期，请重新登录")
@@ -539,6 +556,11 @@ class SklandAPI:
         return bindings
 
     async def sign_arknights(self, cred: Credential, binding: UserBinding) -> SignInResult:
+        if not _valid_id(binding.uid) or not _valid_id(binding.game_id):
+            return SignInResult(
+                False, "明日方舟", binding.nickname, binding.channel_name,
+                error="角色标识不完整", role_key=binding.role_key(),
+            )
         did = await self.get_device_id()
         url = "https://zonai.skland.com/api/v1/game/attendance"
         body = json.dumps({"gameId": binding.game_id, "uid": binding.uid}, separators=(",", ":"))
@@ -551,14 +573,14 @@ class SklandAPI:
             json_data={"gameId": binding.game_id, "uid": binding.uid},
         )
 
-        if response.get("code") != 0:
+        if not _success(response.get("code")):
             return SignInResult(
                 success=False,
                 role_key=binding.role_key(),
                 game="明日方舟",
                 nickname=binding.nickname,
                 channel=binding.channel_name,
-                error=response.get("message", "Unknown error"),
+                error=_sign_error(response),
             )
 
         return SignInResult(
@@ -586,14 +608,25 @@ class SklandAPI:
                 )
             ]
 
-        did = await self.get_device_id()
+        did = None
         url = "https://zonai.skland.com/web/v1/game/endfield/attendance"
 
-        for role in roles:
+        for index, role in enumerate(roles):
             role_nickname = role.get("nickname", binding.nickname)
             role_id = role.get("roleId", "")
             server_id = role.get("serverId", "")
-
+            if not all(_valid_id(v) for v in (binding.uid, role_id, server_id)):
+                # 缺失字段时 role_key 的回退值可能覆盖另一个有效角色。
+                results.append(
+                    SignInResult(
+                        False, "终末地", role_nickname, binding.channel_name,
+                        error="角色或区服标识不完整",
+                        role_key=f"invalid:endfield:{binding.uid}:{index}",
+                    )
+                )
+                continue
+            if did is None:
+                did = await self.get_device_id()
             headers = self._get_signed_headers(url, "POST", "", cred, did)
             headers["Content-Type"] = "application/json"
             headers["sk-game-role"] = f"3_{role_id}_{server_id}"
@@ -603,29 +636,21 @@ class SklandAPI:
             try:
                 response = await self._request("POST", url, headers=headers)
             except RequestException:
-                response = {"message": "签到请求失败"}
-
-            if response.get("code") != 0:
-                results.append(
-                    SignInResult(
-                        success=False,
-                        role_key=binding.role_key(role),
-                        game="终末地",
-                        nickname=role_nickname,
-                        channel=binding.channel_name,
-                        error=response.get("message", "Unknown error"),
-                    )
-                )
-                continue
+                success, error, awards = False, "签到请求失败", []
+            else:
+                success = _success(response.get("code"))
+                error = "" if success else _sign_error(response)
+                awards = _sign_awards(response.get("data"), endfield=True) if success else []
 
             results.append(
                 SignInResult(
-                    success=True,
+                    success=success,
                     role_key=binding.role_key(role),
                     game="终末地",
                     nickname=role_nickname,
                     channel=binding.channel_name,
-                    awards=_sign_awards(response.get("data"), endfield=True),
+                    awards=awards,
+                    error=error,
                 )
             )
 
@@ -786,7 +811,7 @@ class SklandAPI:
             "https://as.hypergryph.com/general/v1/gen_scan/login",
             json_data={"appCode": "4ca99fa6b56cc2ba"},
         )
-        if response.get("status") != 0:
+        if not _success(response.get("status")):
             raise RequestException("获取二维码失败")
         return _auth_value(response, "scanId")
 
@@ -796,7 +821,7 @@ class SklandAPI:
             "GET", "https://as.hypergryph.com/general/v1/scan_status",
             params={"scanId": scan_id},
         )
-        if data.get("status") != 0:
+        if not _success(data.get("status")):
             return None
         payload = data.get("data")
         if isinstance(payload, dict) and payload.get("scanCode") in (None, ""):
@@ -810,7 +835,7 @@ class SklandAPI:
             "https://as.hypergryph.com/user/auth/v1/token_by_scan_code",
             json_data={"scanCode": scan_code},
         )
-        if response.get("status") != 0:
+        if not _success(response.get("status")):
             raise LoginException("扫码授权失败")
         return _auth_value(response, "token")
 
@@ -823,7 +848,7 @@ class SklandAPI:
             headers={"User-Agent": USER_AGENT},
             json_data={"appCode": app_code, "token": token, "type": token_type},
         )
-        if response.get("status") != 0:
+        if not _success(response.get("status")):
             raise LoginException("获取授权码失败")
         return _auth_value(response, "code" if token_type == 0 else "token")
 
@@ -835,7 +860,7 @@ class SklandAPI:
             headers={"User-Agent": USER_AGENT, "content-type": "application/json"},
             json_data={"uid": uid, "token": grant_code},
         )
-        if response.get("code", 0) != 0 or response.get("status", 0) != 0:
+        if not _success(response.get("code", 0)) or not _success(response.get("status", 0)):
             raise UnauthorizedException("获取角色授权失败")
         data = response.get("data")
         return _auth_value(response, "token" if isinstance(data, dict) and data.get("token") else "roleToken")

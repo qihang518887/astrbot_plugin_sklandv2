@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from collections import Counter
 from datetime import date, datetime
 
@@ -26,19 +27,17 @@ def owner_of(event):
 
 
 def signed(result):
-    error = (result.error or "").lower()
-    return result.success or any(
-        word in error
-        for word in (
-            "已签到",
-            "请勿重复签到",
-            "重复签到",
-            "已经签到",
-            "签到过",
-            "already signed",
-            "already checked in",
-        )
-    )
+    if result.success:
+        return True
+    if not isinstance(result.error, str):
+        return False
+    # 只接受完整的重复签到提示，避免误认“尚未签到过”“签到过于频繁”。
+    return re.fullmatch(
+        r"(?:您|你)?(?:今日|今天)?已(?:经)?签到(?:过)?(?:了)?(?:[，,。 ]*请勿重复签到)?"
+        r"|(?:请勿)?重复签到|already (?:signed(?: in)?|checked in)(?: today)?",
+        result.error.strip().rstrip("。！!."),
+        re.IGNORECASE,
+    ) is not None
 
 
 def sign_report(results):

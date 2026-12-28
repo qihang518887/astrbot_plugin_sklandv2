@@ -47,6 +47,59 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             [{"roleId": "7", "serverId": "1"}, {"roleId": "8", "serverId": "2"}],
         )
 
+    async def test_strict_binding_and_attendance_codes(self):
+        from _sync_plugin.accounts import sign_report
+
+        cred = Credential("fake", "fake")
+        self.api.get_device_id = AsyncMock(return_value="fake")
+        for code in (False, True, 0.0, "0", None):
+            with self.subTest(code=repr(code)):
+                self.api._request = AsyncMock(return_value={
+                    "code": code, "status": code, "message": "已签到",
+                    "data": {"list": [], "scanCode": "dummy"},
+                })
+                with self.assertRaises(RequestException):
+                    await self.api.get_binding_list(cred)
+                self.assertIsNone(await self.api.get_scan_status("dummy"))
+                results, _ = await self.api.do_full_sign_in(
+                    "fake", cred=cred, bindings=[self.ark, self.ef]
+                )
+                self.assertEqual(sign_report(results)["state"], "失败")
+
+    async def test_mixed_sign_messages(self):
+        from _sync_plugin.accounts import sign_report
+
+        self.api.get_device_id = AsyncMock(return_value="fake")
+        for message in ("尚未签到过", "签到过于频繁，请稍后再试", "未签到", None, 123, [1], {"a": 1}):
+            self.api._request = AsyncMock(side_effect=[
+                {"code": 1, "message": message}, {"code": 0}, {"code": 1, "message": "今日已签到"},
+            ])
+            results, _ = await self.api.do_full_sign_in(
+                "fake", cred=Credential("fake", "fake"), bindings=[self.ark, self.ef]
+            )
+            report = sign_report(results)
+            self.assertEqual(report["state"], "部分成功")
+            self.assertEqual([row["ok"] for row in report["roles"].values()], [False, True, True])
+        for message in ("请勿重复签到！", "您今天已经签到过了", "Already checked in today."):
+            self.assertEqual(sign_report([replace(results[0], error=message)])["state"], "已签到")
+
+    async def test_missing_identity_skips_only_invalid_role(self):
+        from _sync_plugin.accounts import sign_report
+
+        cred = Credential("fake", "fake")
+        self.api.get_device_id = AsyncMock(return_value="fake")
+        self.api._request = AsyncMock(return_value={"code": 0})
+        for value in (None, "", "  ", False, 0):
+            self.assertFalse((await self.api.sign_arknights(cred, replace(self.ark, uid=value))).success)
+            self.assertFalse(any(r.success for r in await self.api.sign_endfield(cred, replace(self.ef, uid=value))))
+        self.api._request.assert_not_awaited()
+        self.api.get_device_id.assert_not_awaited()
+        roles = [{}, {"roleId": "7"}, self.ef.roles[0], {"serverId": "1"}]
+        results = await self.api.sign_endfield(cred, replace(self.ef, roles=roles))
+        self.api._request.assert_awaited_once()
+        self.assertEqual([r.success for r in results], [False, False, True, False])
+        self.assertEqual(len(sign_report(results)["roles"]), 4)
+
     async def test_nullable_binding_and_awards(self):
         from _sync_plugin.accounts import sign_report
 
