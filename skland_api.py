@@ -109,6 +109,40 @@ BROWSER_ENV = {
 RSA_PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCmxMNr7n8ZeT0tE1R9j/mPixoinPkeM+k4VGIn/s0k7N5rJAfnZ0eMER+QhwFvshzo0LNmeUkpR8uIlU/GEVr8mN28sKmwd2gpygqj0ePnBmOW4v0ZVwbSYK+izkhVFk2V/doLoMbWy6b+UnA8mkjvg0iYWRByfRsK2gdl7llqCwIDAQAB"
 
 
+def _binding_rows(value):
+    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+        raise RequestException("绑定列表格式异常")
+    return value
+
+
+def _sign_awards(data, *, endfield=False):
+    """签到已成功，奖励详情缺失不能让调用者误判或重签。"""
+    if not isinstance(data, dict):
+        return []
+    items = data.get("awardIds" if endfield else "awards")
+    if not isinstance(items, list):
+        return []
+    resources = data.get("resourceInfoMap")
+    awards = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if endfield:
+            key = item.get("id")
+            if not isinstance(resources, dict) or not isinstance(key, (str, int)):
+                continue
+            resource = resources.get(str(key))
+        else:
+            resource = item.get("resource")
+        if not isinstance(resource, dict):
+            continue
+        name = resource.get("name")
+        count = (resource if endfield else item).get("count")
+        if isinstance(name, str) and name.strip():
+            awards.append(f"{name}x{count}" if count is not None else name)
+    return awards
+
+
 @dataclass
 class SignInResult:
     success: bool
@@ -472,15 +506,19 @@ class SklandAPI:
                 raise LoginException("用户登录已过期，请重新登录")
             raise RequestException("获取绑定列表失败")
 
+        data = response.get("data")
+        if not isinstance(data, dict):
+            raise RequestException("绑定数据异常")
         bindings = []
-        for item in response.get("data", {}).get("list", []):
+        for item in _binding_rows(data.get("list")):
             app_code = item.get("appCode", "")
             if app_code not in ("arknights", "endfield"):
                 continue
 
-            for binding in item.get("bindingList", []):
+            for binding in _binding_rows(item.get("bindingList", [])):
                 # server_id: 优先从 roles[0].serverId 取，否则用 channelMasterId
-                roles = binding.get("roles") or []
+                roles = binding.get("roles")
+                roles = [] if roles is None else _binding_rows(roles)
                 if app_code == "endfield" and roles and roles[0].get("serverId"):
                     channel_master_id = roles[0]["serverId"]
                 else:
@@ -523,19 +561,13 @@ class SklandAPI:
                 error=response.get("message", "Unknown error"),
             )
 
-        awards = []
-        for award in response.get("data", {}).get("awards", []):
-            name = award.get("resource", {}).get("name", "Unknown")
-            count = award.get("count", 1)
-            awards.append(f"{name}x{count}")
-
         return SignInResult(
             success=True,
             role_key=binding.role_key(),
             game="明日方舟",
             nickname=binding.nickname,
             channel=binding.channel_name,
-            awards=awards,
+            awards=_sign_awards(response.get("data")),
         )
 
     async def sign_endfield(self, cred: Credential, binding: UserBinding) -> list[SignInResult]:
@@ -586,18 +618,6 @@ class SklandAPI:
                 )
                 continue
 
-            awards = []
-            award_ids = response.get("data", {}).get("awardIds", [])
-            resource_map = response.get("data", {}).get("resourceInfoMap", {})
-
-            for award in award_ids:
-                aid = award.get("id", "")
-                if aid in resource_map:
-                    info = resource_map[aid]
-                    name = info.get("name", "Unknown")
-                    count = info.get("count", 1)
-                    awards.append(f"{name}x{count}")
-
             results.append(
                 SignInResult(
                     success=True,
@@ -605,7 +625,7 @@ class SklandAPI:
                     game="终末地",
                     nickname=role_nickname,
                     channel=binding.channel_name,
-                    awards=awards,
+                    awards=_sign_awards(response.get("data"), endfield=True),
                 )
             )
 

@@ -72,6 +72,27 @@ class History(BaseModel):
     records: list[Match] = Field(default_factory=list)
     favourRecords: list[Match] = Field(default_factory=list)
 
+    @classmethod
+    def for_query(cls, raw, favorites):
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            raise RequestException("卫戍战绩异常")
+        # 收藏页仍归档有效的普通战绩，但另一列表损坏不能阻断本次查询。
+        recent = raw.get("records")
+        saved = raw.get("favourRecords") if favorites else None
+        try:
+            result = cls(favourRecords=[] if saved is None else saved)
+        except ValidationError:
+            raise RequestException("卫戍收藏战绩异常") from None
+        if recent is not None:
+            try:
+                result.records = cls(records=recent).records
+            except ValidationError:
+                if not favorites:
+                    raise RequestException("卫戍战绩异常") from None
+        return result
+
 
 def preferences(rows, activity, tables):
     uses, wins, activations = Counter(), Counter(), Counter()
@@ -195,10 +216,7 @@ async def load(accounts, path, owner, user, cred, role, query, name, *, batch=Fa
     activity = next(iter(tables))[0]
     await accounts.require(owner, user)
     data = await accounts.api.get_garrison(cred, role.uid, activity)
-    try:
-        history = History.model_validate(obj(data).get("history"))
-    except ValidationError:
-        raise RequestException("卫戍战绩异常") from None
+    history = History.for_query(obj(data).get("history"), query.favorites)
     overview = not query.detail and query.number == 1
     async with accounts.lock:
         await accounts.require(owner, user)

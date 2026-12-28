@@ -47,6 +47,45 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             [{"roleId": "7", "serverId": "1"}, {"roleId": "8", "serverId": "2"}],
         )
 
+    async def test_nullable_binding_and_awards(self):
+        from _sync_plugin.accounts import sign_report
+
+        self.api.get_device_id = AsyncMock(return_value="fake")
+        cred = Credential("fake", "fake")
+        for data in (
+            None, {}, {"list": None}, {"list": [None]},
+            {"list": [{"appCode": "arknights", "bindingList": [None]}]},
+            {"list": [{"appCode": "endfield", "bindingList": [{"roles": [None]}]}]},
+        ):
+            self.api._request = AsyncMock(return_value={"code": 0, "data": data})
+            with self.assertRaises(RequestException):
+                await self.api.get_binding_list(cred)
+        self.api._request = AsyncMock(return_value=page())
+        self.assertEqual(await self.api.get_binding_list(cred), [])
+        for data in (
+            None, {"awards": None, "awardIds": None}, {"awards": [None], "awardIds": [None]},
+            {"awards": [{"resource": None}], "awardIds": [{"id": "1"}], "resourceInfoMap": None},
+        ):
+            self.api._request = AsyncMock(return_value={"code": 0, "data": data})
+            ark = await self.api.sign_arknights(cred, self.ark)
+            ef = await self.api.sign_endfield(cred, self.ef)
+            for result in [ark, *ef]:
+                self.assertTrue(result.success)
+                self.assertEqual(result.awards, [])
+                report = sign_report([result])
+                self.assertEqual(report["state"], "成功")
+                self.assertIn("奖励详情暂不可用", report["roles"][result.role_key]["text"])
+            self.assertEqual(self.api._request.await_count, 3)
+
+        data = {
+            "awards": [None, {"resource": {"name": "材料"}, "count": 2}],
+            "awardIds": [None, {"id": "a"}],
+            "resourceInfoMap": {"a": {"name": "道具", "count": 3}},
+        }
+        self.api._request = AsyncMock(return_value={"code": 0, "data": data})
+        self.assertEqual((await self.api.sign_arknights(cred, self.ark)).awards, ["材料x2"])
+        self.assertEqual((await self.api.sign_endfield(cred, self.ef))[0].awards, ["道具x3"])
+
     async def test_merge_idempotent_isolated_and_durable(self):
         batches = [(self.ark, [pull(i) for i in range(202)] + [pull(1)])]
         await self.sync.merge("one", batches)

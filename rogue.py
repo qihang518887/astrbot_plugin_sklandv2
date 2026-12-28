@@ -198,13 +198,18 @@ def report(data, query, name, server):
     title = next(
         (k for k, v in TOPICS.items() if v == topic_id), label(selected.get("name") or "当前主题")
     )
-    history = obj(data.get("history"))
+    raw_history = data.get("history")
+    history = obj(raw_history)
     level = label(obj(data.get("gameUserInfo")).get("level"))
     if query.career:
         stats, sections = _career(history, obj(data.get("career")))
         return Card(f"集成战略 / {title} · 生涯", name, server, level, stats, sections)
     kind = "收藏" if query.favorites else "最近"
+    if raw_history is not None and not isinstance(raw_history, dict):
+        raise RequestException("战绩列表异常")
     records = history.get("favourRecords" if query.favorites else "records")
+    if records is None:
+        raise BindingError(f"{title} · 暂无{kind}战绩")
     if not isinstance(records, list):
         raise RequestException("战绩列表异常")
     if not records:

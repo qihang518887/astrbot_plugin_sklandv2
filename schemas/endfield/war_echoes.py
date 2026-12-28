@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from math import isfinite
 from time import time
+from typing import Annotated, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
+
+T = TypeVar("T")
+HistoryList = Annotated[list[T], BeforeValidator(lambda value: [] if value is None else value)]
 
 
 class KeyValuePair(BaseModel):
@@ -145,7 +149,7 @@ class WarEchoesWeek(BaseModel):
     endTs: str = ""
     stars: int | None = None
     allPlusTasks: bool | None = None
-    dungeonGroups: list[WarEchoesDungeonGroup] = Field(default_factory=list)
+    dungeonGroups: HistoryList[WarEchoesDungeonGroup] = Field(default_factory=list)
 
     @property
     def rating(self) -> str:
@@ -161,7 +165,7 @@ class WarEchoesSeason(BaseModel):
     endTs: str = ""
     stars: int | None = None
     allPlusTasks: bool | None = None
-    weeks: list[WarEchoesWeek] = Field(default_factory=list)
+    weeks: HistoryList[WarEchoesWeek] = Field(default_factory=list)
 
     @property
     def rating(self) -> str:
@@ -186,8 +190,8 @@ class WarEchoesActivity(BaseModel):
 
 
 class WarEchoes(BaseModel):
-    seasons: list[WarEchoesSeason] = Field(default_factory=list)
-    achieves: list[WarEchoesAchievement] = Field(default_factory=list)
+    seasons: HistoryList[WarEchoesSeason] = Field(default_factory=list)
+    achieves: HistoryList[WarEchoesAchievement] = Field(default_factory=list)
     activity: WarEchoesActivity = Field(default_factory=WarEchoesActivity)
 
     def select_season(

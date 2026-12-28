@@ -372,6 +372,26 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.bot.api.get_war_echoes = AsyncMock(return_value=data)
         return data
 
+    def test_nullable_war_and_display(self):
+        model = importlib.import_module(self.views.__package__ + ".schemas.endfield.war_echoes")
+        empty = model.WarEchoes.model_validate({"seasons": None, "achieves": None})
+        with self.assertRaisesRegex(ValueError, "暂无"):
+            empty.select_season()
+        data = model.WarEchoes.model_validate({"seasons": [
+            {"id": "1", "weeks": None},
+            {"id": "2", "weeks": [{"id": "3", "dungeonGroups": None, "stars": 0}]},
+        ]})
+        with self.assertRaisesRegex(ValueError, "暂无轮换"):
+            data.seasons[0].select_week()
+        week = data.seasons[1].select_week()
+        self.assertEqual(week.dungeonGroups, [])
+        self.assertEqual(week.rating, "未评级")
+        cards = importlib.import_module(self.views.__package__ + ".cards")
+        profile = {"config": {"charIds": None}, "chars": [{"charData": {"name": "不应展示"}}]}
+        title, lines = cards.endfield_team(profile, False, 1)
+        self.assertIn("展示干员", title)
+        self.assertIn("暂无匹配", lines[0])
+
     async def test_efwar_unknown_ratings_and_zero_stars(self):
         season = self.war_fixture().seasons[0]
         week = season.weeks[0]
@@ -724,6 +744,8 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                 ch.RequestException,
             ),
             ({"code": 0, "data": {"posts": [], "hasMore": False}}, ch.BindingError),
+            ({"code": 0, "data": {"posts": None, "hasMore": False}}, ch.BindingError),
+            ({"code": 0, "data": {"posts": None, "hasMore": True}}, ch.RequestException),
             ({"code": 0, "data": {"posts": [], "hasMore": "false"}}, ch.RequestException),
         ]:
 
@@ -781,6 +803,30 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             return_value={"history": history, "career": {"totalTrophyCnt": 0}}
         )
         return history
+
+    async def test_garrison_nullable_history(self):
+        await self.add_second()
+        history = self.garrison_fixture()
+        data = self.bot.api.get_garrison.return_value
+
+        async def ask(action):
+            return (await replies(self.bot.skland_garrison(event(), action, "1:arknights:55:1:55")))[0]
+
+        with patch.object(self.main.renderer, "render_html", AsyncMock(return_value=None)):
+            self.assertIn("本期已归档：5", await ask("最近"))
+            data["history"] = None
+            text = await ask("最近")
+            for value in ("生涯奖杯：0", "本期已归档：5", "暂无最近"):
+                self.assertIn(value, text)
+            del data["history"]
+            self.assertIn("暂无收藏", await ask("收藏"))
+            data["history"] = dict(history, favourRecords=[None])
+            self.assertIn("旧策略", await ask("最近"))
+            self.assertIn("失败", await ask("收藏"))
+            data["history"] = dict(history, records=[None])
+            self.assertIn("队员", await ask("收藏1"))
+            data["history"] = []
+            self.assertIn("失败", await ask("最近"))
 
     async def test_garrison_batch_pages(self):
         history = self.garrison_fixture()
@@ -1405,6 +1451,18 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         }
         self.bot.api.get_rogue_data = AsyncMock(return_value=data)
         return data
+
+    def test_nullable_rogue_history(self):
+        rogue = self.main.rogue
+        query = rogue.Query.parse("", "最近")
+        for history in (None, {}, {"records": None}):
+            data = {"history": history, "career": {"clearInfo": {"endings": ["结局甲"]}}}
+            with self.assertRaisesRegex(rogue.BindingError, "暂无最近"):
+                rogue.report(data, query, "QA", "QA")
+            career = rogue.report(data, rogue.Query.parse("", "生涯"), "QA", "QA")
+            self.assertIn("结局甲", career.text())
+        with self.assertRaises(rogue.RequestException):
+            rogue.report({"history": {"records": {}}}, query, "QA", "QA")
 
     async def test_rogue_topics_paging_and_favorites(self):
         await self.add_second()

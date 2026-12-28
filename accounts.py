@@ -46,7 +46,7 @@ def sign_report(results):
     for result in results:
         ok = signed(result)
         if result.success:
-            text = "、".join(result.awards) or "签到成功"
+            text = "、".join(result.awards) or "签到成功，奖励详情暂不可用"
         else:
             text = "已签到" if ok else "签到失败"
         rows[result.role_key] = {

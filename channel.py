@@ -89,7 +89,10 @@ class Query:
         offset = 0
         for number in range(1, MAX_PAGES + 1):
             response = await client.get(BASE + "posts", params=params, timeout=10)
-            page = Page.model_validate(_data(response))
+            payload = _data(response)
+            if "posts" in payload and payload["posts"] is None and payload.get("hasMore") is False:
+                payload = {**payload, "posts": []}
+            page = Page.model_validate(payload)
             cursor = page.nextCursor
             if page.hasMore and (not cursor or not cursor.strip() or cursor in seen):
                 raise RequestException("频道分页游标异常")

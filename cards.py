@@ -297,6 +297,8 @@ def endfield_team(data, show_all, page):
     title = "全部干员" if show_all else "干员"
     if not show_all and "charIds" in config:
         ids = config["charIds"]
+        if ids is None:
+            ids = []
         if not isinstance(ids, list) or not all(isinstance(cid, str) for cid in ids):
             raise RequestException("干员展示设置异常")
         by_id = {

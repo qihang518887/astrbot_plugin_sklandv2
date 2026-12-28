@@ -1,6 +1,6 @@
 name: astrbot_plugin_sklandv2
 display_name: 森空岛助手
 desc: 支持绑定多个森空岛账号，为明日方舟和终末地自动签到、分别设置默认角色，按角色保存抽卡历史并生成分析图。
-version: v2.49.0
+version: v2.49.1
 author: qihang518887
 repo: https://github.com/qihang518887/astrbot_plugin_sklandv2
